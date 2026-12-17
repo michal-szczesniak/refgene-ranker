@@ -45,8 +45,8 @@ least one of them.
 
 ## Browser tool
 
-Open `docs/index.html` in a browser, or serve the `docs/` folder with GitHub
-Pages (repository **Settings → Pages → Deploy from a branch → `main` / `docs`**).
+Open the tool at <https://michal-szczesniak.github.io/refgene-ranker/>, or
+download `docs/index.html` and open it in a browser.
 
 1. Load the expression table and say whether it holds raw counts or normalized abundances.
 2. Assign samples to groups, by hand or from a sample sheet.

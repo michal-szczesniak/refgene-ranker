@@ -1,0 +1,1157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RefGene Ranker</title>
+<meta name="claude:search" content="RefGene Ranker is a browser tool that ranks candidate RT-qPCR reference genes from an RNA-seq expression or count matrix. You load a genes-by-samples table, assign samples to groups, optionally add differential-expression result tables, and get a ranked, sortable table with a composite stability score, a rank scatter plot and per-gene expression plots. It opens with a simulated example dataset. Also known as a reference gene finder, housekeeping gene selection or normalizer gene screening tool.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout: inputs in a left rail (four numbered steps), results on the right; stacks below 1080px. */
+:root{--bg:#f3f5f8;--surface:#ffffff;--surface-2:#eaeef3;--ink:#17202b;--ink-2:#566373;--line:#d5dbe3;--accent:#1757ac;--accent-ink:#ffffff;--accent-soft:#e2edfb;--series:#257de0;--mark-muted:#b3bac4;--warn-bg:#fff3d6;--warn-ink:#7a4a00;--bad-bg:#fde5e5;--bad-ink:#a02222;--link:#1757ac;--band:#0f4a96;--band-ink:#ffffff;--band-ink-2:#d3e2f8;--st1:#1757ac;--st2:#00806a;--st3:#c2500f;--step-ink:#ffffff;--g1:#257de0;--g2:#f47230;--g3:#00b894;--g4:#f2a600;--g5:#ee7fac;--g6:#008a17;--g7:#6a4ce2;--g8:#ec4647;--font:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0e1217;--surface:#171c23;--surface-2:#212833;--ink:#e8ecf1;--ink-2:#9aa6b4;--line:#2d3642;--accent:#2370cd;--accent-ink:#ffffff;--accent-soft:#1b2c44;--series:#338ced;--mark-muted:#566170;--warn-bg:#3a2e12;--warn-ink:#f2c56b;--bad-bg:#3d1b1b;--bad-ink:#f1a1a1;--link:#6aabf1;--band:#12305a;--band-ink-2:#b9cdea;--st1:#338ced;--st2:#00a888;--st3:#e76624;--step-ink:#0e1217;--g1:#338ced;--g2:#e76624;--g3:#00a888;--g4:#d28e05;--g5:#e24d8b;--g6:#0aac23;--g7:#9887ef;--g8:#eb6263}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0e1217;--surface:#171c23;--surface-2:#212833;--ink:#e8ecf1;--ink-2:#9aa6b4;--line:#2d3642;--accent:#2370cd;--accent-ink:#ffffff;--accent-soft:#1b2c44;--series:#338ced;--mark-muted:#566170;--warn-bg:#3a2e12;--warn-ink:#f2c56b;--bad-bg:#3d1b1b;--bad-ink:#f1a1a1;--link:#6aabf1;--band:#12305a;--band-ink-2:#b9cdea;--st1:#338ced;--st2:#00a888;--st3:#e76624;--step-ink:#0e1217;--g1:#338ced;--g2:#e76624;--g3:#00a888;--g4:#d28e05;--g5:#e24d8b;--g6:#0aac23;--g7:#9887ef;--g8:#eb6263}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.5 var(--font);-webkit-text-size-adjust:100%}
+h1,h2,h3{margin:0;text-wrap:balance}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--series);outline-offset:2px}
+.num{font-variant-numeric:tabular-nums}
+.mono{font-family:var(--mono);font-size:12.5px}
+.muted{color:var(--ink-2)}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{padding:20px 24px 18px;display:flex;flex-wrap:wrap;gap:8px 28px;align-items:baseline;background:var(--band);color:var(--band-ink)}
+.top h1{font-size:22px;font-weight:600;letter-spacing:-.01em}
+.top p{margin:0;color:var(--band-ink-2);max-width:74ch}
+.formula{font-family:var(--mono);font-size:12.5px;color:var(--band-ink);background:rgba(255,255,255,.13);border-radius:6px;padding:6px 10px;margin-top:8px;display:inline-block;overflow-x:auto;max-width:100%}
+</style>
+<header class="top">
+  <h1>RefGene Ranker</h1>
+  <div>
+    <p>Find stably expressed genes in RNA-seq data to use as RT-qPCR reference genes. Your tables are read in this browser and are not uploaded anywhere.</p>
+    <div class="formula" id="formulaLine">final score = √(CV rank × pairwise rank) × [1 + α·nDE/N] × GMFC^β</div>
+  </div>
+</header>
+
+<style>
+.layout{display:grid;grid-template-columns:minmax(320px,400px) minmax(0,1fr);gap:20px;padding:20px 24px 40px;align-items:start}
+@media (max-width:1080px){.layout{grid-template-columns:minmax(0,1fr);padding:16px}}
+.rail{display:flex;flex-direction:column;gap:12px;min-width:0}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px;min-width:0}
+.s1{--stepc:var(--st1)}.s2{--stepc:var(--st2)}.s3{--stepc:var(--st3)}
+.card.s1,.card.s2,.card.s3{border-top:3px solid var(--stepc)}
+.step{display:flex;gap:10px;align-items:baseline;margin-bottom:10px}
+.step b{flex:none;width:22px;height:22px;border-radius:50%;background:var(--stepc);color:var(--step-ink);font-size:12px;font-weight:600;display:inline-flex;align-items:center;justify-content:center}
+.step h2{font-size:14.5px;font-weight:600}
+.step span{color:var(--ink-2);font-size:12.5px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.stack{display:flex;flex-direction:column;gap:10px}
+label.f{display:flex;flex-direction:column;gap:3px;font-size:12.5px;color:var(--ink-2);min-width:0}
+input[type=text],input[type=number],select,textarea{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:5px 8px;min-width:0;color:var(--ink)}
+textarea{resize:vertical;min-height:54px;font-family:var(--mono);font-size:12.5px}
+.btn{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer;font-weight:500}
+.btn:hover{border-color:var(--ink-2)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);padding:9px 18px;font-weight:600}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.small{padding:3px 9px;font-size:12.5px}
+.btn:disabled{opacity:.5;cursor:default}
+.filepick{position:relative;display:inline-flex}
+.filepick input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+.filepick:focus-within .btn{outline:2px solid var(--series);outline-offset:2px}
+.drop{border:1.5px dashed var(--line);border-radius:8px;padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+.drop.over{border-color:var(--series);background:var(--accent-soft)}
+.status{font-size:12.5px;color:var(--ink-2);overflow-wrap:anywhere}
+.status strong{color:var(--ink);font-weight:500}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg label{padding:5px 11px;cursor:pointer;font-size:13px;border-right:1px solid var(--line)}
+.seg label:last-child{border-right:0}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg label:has(input:checked){background:var(--accent-soft);font-weight:500}
+.seg label:has(input:focus-visible){outline:2px solid var(--series);outline-offset:-2px}
+.hint{font-size:12.5px;color:var(--ink-2);margin:0}
+.msg{font-size:12.5px;border-radius:6px;padding:6px 10px;margin:0}
+.msg.warn{background:var(--warn-bg);color:var(--warn-ink)}
+.msg.bad{background:var(--bad-bg);color:var(--bad-ink)}
+.badge{display:inline-block;font-size:11.5px;font-weight:500;border-radius:999px;padding:1px 8px;background:var(--warn-bg);color:var(--warn-ink)}
+details.help{border-top:1px dashed var(--line);padding-top:8px}
+details.help>summary{cursor:pointer;color:var(--link);font-size:12.5px;font-weight:500}
+.helpbody{display:flex;flex-direction:column;gap:8px;margin-top:8px;font-size:12.5px;align-items:flex-start}
+.helpbody p{margin:0}
+dl.cols{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;margin:0}
+dl.cols dt{font-family:var(--mono);font-size:12px}
+dl.cols dd{margin:0;color:var(--ink-2)}
+.preview{overflow-x:auto;border:1px solid var(--line);border-radius:6px;max-width:100%}
+.preview table{border-collapse:collapse;font-family:var(--mono);font-size:11.5px;white-space:nowrap}
+.preview caption{caption-side:top;text-align:left;font-family:var(--font);color:var(--ink-2);padding:4px 8px}
+.preview th{background:var(--surface-2);text-align:left;padding:3px 8px;font-weight:500}
+.preview td{padding:2px 8px;border-top:1px solid var(--line)}
+</style>
+<main class="layout">
+<section class="rail" aria-label="Inputs">
+
+  <div class="card s1" id="cardExpr">
+    <div class="step"><b>1</b><h2>Expression table</h2><span>required</span></div>
+    <div class="stack">
+      <div class="drop" id="dropExpr">
+        <span class="filepick"><span class="btn">Choose table…</span><input type="file" id="fileExpr" accept=".tsv,.txt,.csv,.tab,.xlsx,.xls" aria-label="Expression table file"></span>
+        <span class="status" id="statusExpr">or drop a file here</span>
+      </div>
+      <div class="row">
+        <span class="muted" style="font-size:12.5px">The numbers are</span>
+        <div class="seg" role="radiogroup" aria-label="Value type">
+          <label><input type="radio" name="vtype" id="vtCounts" value="counts" checked>raw read counts</label>
+          <label><input type="radio" name="vtype" id="vtNorm" value="normalized">normalized (TPM, FPKM…)</label>
+        </div>
+      </div>
+      <p class="hint" id="unitNote"></p>
+      <div class="drop" id="dropCounts" hidden>
+        <span class="filepick"><span class="btn small">Add raw-count table…</span><input type="file" id="fileCounts" accept=".tsv,.txt,.csv,.tab,.xlsx,.xls" aria-label="Raw count table file"></span>
+        <span class="status" id="statusCounts">optional</span>
+      </div>
+      <p class="msg bad" id="errExpr" hidden></p>
+      <details class="help">
+        <summary>What should this table look like?</summary>
+        <div class="helpbody">
+          <p>One table for all samples, with genes in rows and samples in columns. Tab- or comma-separated text, or Excel.</p>
+          <dl class="cols">
+            <dt>first column</dt><dd>gene ID, each ID once</dd>
+            <dt>sample columns</dt><dd>one column of numbers per sample; the header is the sample name</dd>
+            <dt>gene_name</dt><dd>optional column with gene names</dd>
+            <dt>length</dt><dd>optional gene length in bp; with it, raw counts are converted to TPM instead of CPM</dd>
+          </dl>
+          <div class="preview" id="pvExpr"></div>
+          <p><strong>Where it comes from.</strong> Raw counts: featureCounts, HTSeq-count, STAR (GeneCounts), RSEM (expected_count), or Salmon and kallisto through tximport. Normalized values: TPM from RSEM, Salmon, kallisto or StringTie. Programs that write one file per sample need their files merged into one table first.</p>
+          <button class="btn small needs-download" type="button" id="exDlExpr">Download this example table</button>
+        </div>
+      </details>
+    </div>
+  </div>
+
+  <style>
+  .samples{max-height:230px;overflow:auto;border:1px solid var(--line);border-radius:6px}
+  .samples table{border-collapse:collapse;width:100%;font-size:12.5px}
+  .samples th{position:sticky;top:0;background:var(--surface-2);text-align:left;font-weight:500;padding:4px 8px;color:var(--ink-2)}
+  .samples td{padding:2px 8px;border-top:1px solid var(--line)}
+  .samples input[type=text]{width:100%;padding:2px 6px;border-color:transparent;background:transparent}
+  .samples input[type=text]:hover,.samples input[type=text]:focus{border-color:var(--line);background:var(--surface)}
+  .chips{display:flex;flex-wrap:wrap;gap:6px}
+  .chip{font-size:12px;background:var(--surface-2);border-radius:999px;padding:1px 9px}
+  .chip i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+  </style>
+  <div class="card s2" id="cardSamples">
+    <div class="step"><b>2</b><h2>Samples and groups</h2><span>check or edit</span></div>
+    <div class="stack">
+      <p class="hint">Give every sample a group, for example control and treated. Genes whose average differs between the groups are ranked lower.</p>
+      <div class="samples"><table><thead><tr><th style="width:34px">use</th><th>sample</th><th>group</th></tr></thead><tbody id="sampleBody"></tbody></table></div>
+      <div class="chips" id="groupChips"></div>
+      <datalist id="groupList"></datalist>
+      <div class="row">
+        <span class="filepick"><span class="btn small">Fill in from a sample sheet…</span><input type="file" id="fileSheet" accept=".tsv,.txt,.csv,.tab,.xlsx,.xls" aria-label="Sample sheet file"></span>
+        <label class="f" id="wrapGroupCol" hidden style="flex-direction:row;align-items:center;gap:6px">groups from column <select id="selGroupCol"></select></label>
+      </div>
+      <p class="msg warn" id="warnSamples" hidden></p>
+      <details class="help">
+        <summary>What is a sample sheet?</summary>
+        <div class="helpbody">
+          <p>An optional table that fills in the groups for you, usually typed by hand in a spreadsheet. Samples that are not listed are left out of the analysis.</p>
+          <dl class="cols">
+            <dt>first column</dt><dd>sample name, exactly as in the header of the expression table</dd>
+            <dt>group</dt><dd>the group of the sample</dd>
+            <dt>other columns</dt><dd>optional; you can choose which column defines the groups</dd>
+          </dl>
+          <div class="preview" id="pvSheet"></div>
+          <button class="btn small needs-download" type="button" id="exDlSheet">Download this example sheet</button>
+        </div>
+      </details>
+    </div>
+  </div>
+
+  <style>
+  .delist{display:flex;flex-direction:column;gap:6px;max-height:260px;overflow:auto}
+  .deitem{border:1px solid var(--line);border-radius:6px;padding:6px 8px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;font-size:12.5px}
+  .deitem .nm{font-weight:500;overflow-wrap:anywhere;align-self:center}
+  .deitem>button{justify-self:end}
+  .deitem>.row,.deitem>.muted,.deitem>.badge{grid-column:1/-1;justify-self:start}
+  .deitem select{padding:2px 6px;font-size:12.5px;max-width:100%}
+  </style>
+  <div class="card s3" id="cardDE">
+    <div class="step"><b>3</b><h2>Differential expression</h2><span>optional</span></div>
+    <div class="stack">
+      <p class="hint">Genes that change significantly in many comparisons are ranked lower. Without these tables, this part of the score is skipped.</p>
+      <div class="drop" id="dropDE">
+        <span class="filepick"><span class="btn">Add result tables…</span><input type="file" id="fileDE" multiple accept=".tsv,.txt,.csv,.tab,.xlsx,.xls" aria-label="Differential expression result tables"></span>
+        <span class="status" id="statusDE">one table per comparison</span>
+      </div>
+      <div class="delist" id="deList"></div>
+      <details class="help">
+        <summary>What should these tables look like?</summary>
+        <div class="helpbody">
+          <p>One result table per comparison, for example each treatment against the control, as written by DESeq2 (results), edgeR (topTags) or limma (topTable). You can add several files at once.</p>
+          <dl class="cols">
+            <dt>gene ID</dt><dd>the same IDs as in the expression table; the column is found automatically</dd>
+            <dt>adjusted p-value</dt><dd>a column called padj, FDR, adj.P.Val or qvalue</dd>
+            <dt>other columns</dt><dd>ignored</dd>
+          </dl>
+          <div class="preview" id="pvDE"></div>
+          <button class="btn small needs-download" type="button" id="exDlDE">Download this example table</button>
+        </div>
+      </details>
+    </div>
+  </div>
+
+  <style>
+  details.settings>summary{cursor:pointer;display:flex;gap:10px;align-items:baseline;list-style:none}
+  details.settings>summary::-webkit-details-marker{display:none}
+  details.settings>summary::before{content:"▸";color:var(--ink-2);width:22px;text-align:center}
+  details.settings[open]>summary::before{content:"▾"}
+  details.settings h2{font-size:14.5px;font-weight:600}
+  details.settings>summary span{color:var(--ink-2);font-size:12.5px}
+  .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+  .grid2 input{width:100%}
+  .runbar{position:sticky;bottom:0;z-index:2;background:var(--bg);border-top:1px solid var(--line);padding:10px 0 8px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  progress{width:120px;height:8px;accent-color:var(--series)}
+  </style>
+  <details class="card settings" id="cardSettings">
+    <summary><h2>Settings</h2><span>the defaults follow the publication</span></summary>
+    <div class="stack" style="margin-top:12px">
+      <div class="grid2">
+        <label class="f">Minimum abundance in every sample<input type="number" id="pMinExpr" value="10" min="0" step="any"></label>
+        <label class="f">Minimum raw count in every sample<input type="number" id="pMinCount" value="10" min="0" step="any"></label>
+        <label class="f">α, weight of the DE penalty<input type="number" id="pAlpha" value="3" min="0" step="any"></label>
+        <label class="f">β, strength of the group-shift penalty<input type="number" id="pBeta" value="5" min="0" step="any"></label>
+        <label class="f">Adjusted p below which a gene counts as DE<input type="number" id="pPadj" value="0.05" min="0" max="1" step="any"></label>
+      </div>
+      <label class="f">Genes to leave out (IDs or names, one per line)<textarea id="pExclude" spellcheck="false" placeholder="for example multi-copy insertion-sequence genes"></textarea></label>
+    </div>
+  </details>
+
+  <div class="runbar">
+    <button class="btn primary" id="btnRun" type="button">Rank genes</button>
+    <progress id="prog" max="1" value="0" hidden></progress>
+    <span class="status" id="runStatus"></span>
+  </div>
+  <p class="msg bad" id="errRun" hidden></p>
+</section>
+
+<style>
+.results{display:flex;flex-direction:column;gap:14px;min-width:0}
+.banner{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;background:var(--warn-bg);color:var(--warn-ink);border-radius:8px;padding:8px 12px;font-size:13px}
+.banner .btn{background:transparent;border-color:currentColor;color:inherit}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.tile{background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--tc,var(--line));border-radius:10px;padding:10px 14px}
+.tile .k{font-size:12px;color:var(--ink-2)}
+.tile .v{font-size:20px;font-weight:600;line-height:1.3}
+.tile .s{font-size:12px;color:var(--ink-2);overflow-wrap:anywhere}
+.notes{margin:0;padding-left:18px;font-size:12.5px;color:var(--ink-2)}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+.toolbar h2{font-size:15px;font-weight:600;margin-right:auto}
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:8px}
+table.rank{border-collapse:collapse;width:100%;font-size:13px;white-space:nowrap}
+table.rank th{background:var(--surface-2);text-align:right;font-weight:500;padding:0;color:var(--ink-2);border-bottom:1px solid var(--line)}
+table.rank th button{all:unset;display:block;width:100%;box-sizing:border-box;padding:7px 10px;cursor:pointer;text-align:inherit}
+table.rank th button:focus-visible{outline:2px solid var(--series);outline-offset:-2px}
+table.rank th.l,table.rank td.l{text-align:left}
+table.rank th[aria-sort] button{color:var(--ink);font-weight:600}
+table.rank td{padding:5px 10px;text-align:right;border-top:1px solid var(--line)}
+table.rank tbody tr{cursor:pointer}
+table.rank tbody tr:hover,table.rank tbody tr:focus-visible{background:var(--accent-soft)}
+table.rank td.rk{font-weight:600}
+.topdot,table.rank td.rk.top15::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--series);margin-right:6px;vertical-align:middle}
+.pill{display:inline-block;min-width:38px;text-align:center;border-radius:999px;padding:0 8px;font-size:12px;background:var(--surface-2);color:var(--ink-2)}
+.pill.hit{background:var(--warn-bg);color:var(--warn-ink);font-weight:500}
+.pager{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;font-size:12.5px;color:var(--ink-2)}
+.chartcard h2{font-size:15px;font-weight:600}
+.chartcard p{margin:2px 0 8px;font-size:12.5px;color:var(--ink-2);max-width:80ch}
+#scatter{width:100%;height:440px}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);padding:0;width:min(880px,calc(100vw - 32px));max-height:calc(100vh - 32px)}
+dialog::backdrop{background:rgba(10,14,20,.45)}
+.dlg-head{display:flex;gap:12px;align-items:baseline;padding:14px 18px;border-bottom:1px solid var(--line)}
+.dlg-head h2{font-size:17px;font-weight:600;margin-right:auto;overflow-wrap:anywhere}
+.dlg-body{padding:14px 18px 18px}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px;margin-bottom:8px}
+.fact{background:var(--surface-2);border-radius:6px;padding:5px 9px}
+.fact .k{font-size:11.5px;color:var(--ink-2)}
+.fact .v{font-weight:600}
+#genePlot{width:100%;height:380px}
+.terms{font-size:12.5px;color:var(--ink-2);margin:6px 0 0}
+</style>
+<section class="results" aria-label="Results">
+  <div class="banner" id="exampleBanner" hidden>
+    <span><strong>Simulated example data.</strong> 600 synthetic genes in 16 samples, shown so the tool opens in a working state. Load your own table in step 1.</span>
+  </div>
+  <div class="banner" id="staleBanner" hidden><span>Inputs changed since this ranking was computed.</span><button class="btn small" type="button" id="btnRerun">Rank again</button></div>
+
+  <div class="tiles" id="tiles"></div>
+  <ul class="notes" id="notes"></ul>
+
+  <div class="card">
+    <div class="toolbar">
+      <h2>Ranking</h2>
+      <input type="text" id="search" placeholder="Search gene ID or name" aria-label="Search gene ID or name" style="width:210px">
+      <button class="btn needs-download" id="btnXlsx" type="button">Download Excel</button>
+      <button class="btn needs-download" id="btnCsv" type="button">Download CSV</button>
+      <button class="btn" id="btnCopy" type="button" hidden>Copy table</button>
+    </div>
+    <div class="tablewrap"><table class="rank"><thead><tr id="rankHead"></tr></thead><tbody id="rankBody"></tbody></table></div>
+    <div class="pager">
+      <button class="btn small" id="pgPrev" type="button">Previous</button>
+      <span id="pgInfo" class="num"></span>
+      <button class="btn small" id="pgNext" type="button">Next</button>
+      <span id="saveMsg" role="status"></span>
+      <span style="margin-left:auto"><i class="topdot"></i>top 15, highlighted in the plot below. Select a row to see the gene in every sample. Downloads contain all columns.</span>
+    </div>
+  </div>
+
+  <div class="card chartcard">
+    <div class="toolbar" style="margin-bottom:0">
+      <h2>Rank agreement of the two stability measures</h2>
+    </div>
+    <p>Each point is a retained gene. Genes near the lower left are stable by both the coefficient of variation and the pairwise measure. Both axes are logarithmic. Select a point to open the gene.</p>
+    <div id="scatter" role="img" aria-label="Scatter plot of CV rank against pairwise-stability rank for all retained genes"></div>
+  </div>
+
+  <div class="card" style="font-size:13px">
+    <h2 style="font-size:15px;font-weight:600;margin-bottom:6px">How the score is built</h2>
+    <p style="margin:0 0 6px;max-width:86ch">Genes that pass the expression filter are ranked by two measures: the coefficient of variation (CV) of abundance across samples, and pairwise stability, the mean standard deviation of log₂ abundance ratios between the gene and every other retained gene. The geometric mean of the two ranks is multiplied by a differential-expression penalty, 1 + α × (contrasts in which the gene is significant ÷ all contrasts), and by the group mean fold change (GMFC) raised to β. Lower scores mean more stable expression.</p>
+    <p style="margin:0;max-width:86ch" class="muted">The ranking prioritizes candidates. Confirm the top genes by RT-qPCR, for example with geNorm and NormFinder, before using them for normalization.</p>
+  </div>
+</section>
+</main>
+
+<dialog id="geneDlg" aria-labelledby="dlgTitle">
+  <div class="dlg-head"><h2 id="dlgTitle"></h2><button class="btn small" id="dlgClose" type="button">Close</button></div>
+  <div class="dlg-body">
+    <div class="facts" id="dlgFacts"></div>
+    <div id="genePlot" role="img" aria-label="Expression of the selected gene in every sample, by group"></div>
+    <p class="terms" id="dlgTerms"></p>
+  </div>
+</dialog>
+
+<script id="example-data" type="application/json">{"counts":"gene_id\tgene_name\tlength\tcontrol_1\tcontrol_2\tcontrol_3\tcontrol_4\ttreatA_1\ttreatA_2\ttreatA_3\ttreatA_4\ttreatB_1\ttreatB_2\ttreatB_3\ttreatB_4\ttreatC_1\ttreatC_2\ttreatC_3\ttreatC_4\nSYN0001\tsynAA0\t1231\t1515\t2092\t2690\t1773\t1303\t1687\t1558\t2299\t1828\t2198\t1432\t1872\t1782\t2149\t2665\t1386\nSYN0002\tsynAB1\t2664\t6974\t9229\t9063\t6764\t4952\t7077\t6260\t8595\t6288\t7419\t6851\t4920\t6138\t8561\t6318\t5515\nSYN0003\tsynAC2\t1037\t7046\t8822\t9220\t11257\t7532\t7792\t6764\t9216\t8133\t9936\t5605\t10364\t7125\t8644\t11978\t6166\nSYN0004\tsynAD3\t1780\t37661\t36207\t54886\t41691\t30706\t33109\t33774\t55544\t35787\t49814\t29473\t36690\t40575\t42079\t52470\t29791\nSYN0005\tsynAE4\t1852\t7414\t7225\t12536\t7900\t6644\t6017\t7597\t9352\t6983\t8737\t6610\t8000\t5371\t8992\t10583\t5734\nSYN0006\tsynAF5\t1253\t50145\t59221\t82727\t88226\t62371\t79560\t56660\t62970\t55912\t109787\t49829\t40117\t78786\t65525\t71723\t48477\nSYN0007\tsynAG6\t2011\t17107\t17999\t29907\t28384\t11097\t16682\t14794\t26223\t13805\t27991\t8044\t19116\t13086\t15011\t26655\t11753\nSYN0008\tsynAH0\t1019\t1022\t1228\t1492\t1103\t676\t783\t814\t1084\t723\t1007\t706\t808\t762\t854\t1192\t588\nSYN0009\tsynAI1\t321\t2738\t3480\t3606\t3299\t2383\t2693\t2797\t4366\t2412\t4063\t1994\t2859\t2952\t3279\t3883\t2213\nSYN0010\tsynAJ2\t1547\t729\t1080\t1265\t689\t494\t607\t703\t886\t622\t904\t532\t829\t618\t746\t724\t494\nSYN0011\tsynAK3\t2766\t5197\t5337\t6911\t3369\t3795\t4856\t2766\t5345\t3330\t3596\t2833\t3799\t4560\t5095\t6374\t3185\nSYN0012\tsynAL4\t1361\t4604\t3796\t5655\t4078\t3127\t3624\t3317\t5705\t2848\t5307\t2935\t4622\t3030\t3289\t4714\t3395\nSYN0013\tsynAM5\t449\t526\t498\t758\t582\t418\t459\t551\t685\t552\t552\t458\t569\t507\t627\t667\t391\nSYN0014\tsynAN6\t1431\t1644\t3388\t3923\t2905\t1808\t2046\t3629\t2297\t1687\t1422\t2184\t2835\t1885\t1418\t2781\t1835\nSYN0015\tsynAO0\t2596\t30764\t51102\t44456\t36942\t25626\t28891\t27138\t42486\t36156\t49694\t31262\t33082\t33245\t35734\t51403\t24582\nSYN0016\tsynAP1\t1675\t6163\t6699\t9317\t6495\t4106\t4926\t4999\t8045\t4988\t6541\t4452\t5018\t4946\t6526\t6532\t3080\nSYN0017\tsynAQ2\t2935\t12261\t14362\t12111\t9899\t6632\t7608\t10145\t9669\t9290\t12213\t8399\t8345\t9817\t10041\t10471\t6600\nSYN0018\tsynAR3\t2818\t9442\t9481\t12044\t8292\t5571\t7256\t7496\t11751\t7706\t10488\t6981\t8003\t8724\t8635\t10022\t5448\nSYN0019\tsynAS4\t1409\t36133\t31993\t52531\t28851\t28780\t27325\t32196\t44234\t20886\t40368\t28312\t36758\t18484\t26911\t31526\t19215\nSYN0020\tsynAT5\t684\t585\t765\t1106\t679\t523\t684\t433\t772\t505\t878\t450\t644\t543\t610\t754\t418\nSYN0021\tsynAU6\t800\t1008\t1152\t968\t695\t561\t826\t446\t807\t549\t878\t619\t788\t488\t833\t1168\t565\nSYN0022\tsynAV0\t2243\t39373\t37285\t76892\t46251\t32530\t32952\t33284\t39515\t28642\t53997\t24036\t32124\t39497\t42924\t38121\t29236\nSYN0023\tsynAW1\t2451\t9121\t11584\t13579\t5232\t6317\t5847\t5635\t11128\t7764\t9343\t8119\t6212\t7043\t5203\t14608\t4761\nSYN0024\tsynAX2\t1160\t530\t682\t1051\t1060\t815\t991\t996\t1321\t726\t1021\t623\t678\t757\t819\t1136\t672\nSYN0025\tsynAY3\t1878\t2710\t2075\t3952\t2238\t1643\t2007\t1758\t3496\t1745\t3148\t1790\t2613\t2512\t2008\t2913\t1846\nSYN0026\tsynAZ4\t1753\t1293\t1031\t1984\t1319\t1111\t1794\t1290\t1858\t1284\t1612\t1270\t1205\t1434\t1526\t2007\t1019\nSYN0027\tsynBA5\t1548\t2696\t3182\t3478\t2932\t2199\t2129\t2245\t4178\t2870\t3421\t2215\t3133\t3608\t3499\t3620\t2239\nSYN0028\tsynBB6\t2090\t7132\t6512\t11076\t6250\t4539\t4757\t4941\t10603\t4763\t6550\t4974\t6404\t7516\t5481\t8638\t5588\nSYN0029\tsynBC0\t1981\t4251\t4240\t4528\t3934\t2841\t3304\t4032\t5185\t3077\t4712\t2772\t3872\t3915\t4028\t5279\t2374\nSYN0030\tsynBD1\t2551\t9450\t10070\t14968\t4796\t8470\t5301\t11077\t14804\t7670\t12791\t8624\t6866\t11411\t9801\t7772\t4497\nSYN0031\tsynBE2\t1596\t8976\t7923\t8255\t10214\t3969\t6875\t4413\t15435\t10011\t11852\t4412\t13617\t5255\t8294\t5636\t6819\nSYN0032\tsynBF3\t1941\t292\t259\t362\t438\t180\t259\t263\t433\t286\t356\t249\t369\t296\t164\t551\t158\nSYN0033\tsynBG4\t1406\t4044\t4185\t5878\t3838\t2945\t3215\t3275\t4694\t4085\t3565\t3276\t3112\t3671\t3310\t6194\t3173\nSYN0034\tsynBH5\t2856\t19779\t20600\t32200\t17467\t14484\t14158\t16267\t15503\t15257\t15023\t14078\t16350\t19052\t17705\t22753\t9949\nSYN0035\tsynBI6\t646\t1170\t1946\t2080\t1683\t786\t1281\t1139\t1980\t1517\t1583\t956\t1065\t1139\t1522\t2123\t942\nSYN0036\tsynBJ0\t1056\t13185\t13637\t13730\t11460\t8590\t11242\t11232\t14076\t8377\t10206\t11662\t6800\t8937\t11775\t12107\t4402\nSYN0037\tsynBK1\t1915\t101085\t88360\t121635\t110914\t85757\t109397\t76656\t95270\t91256\t85089\t67084\t99831\t91259\t77045\t101957\t52899\nSYN0038\tsynBL2\t318\t481\t650\t680\t339\t353\t435\t442\t639\t487\t514\t299\t370\t468\t540\t447\t270\nSYN0039\tsynBM3\t360\t498\t680\t781\t451\t409\t391\t520\t783\t475\t720\t382\t446\t611\t504\t581\t423\nSYN0040\tsynBN4\t758\t1640\t1460\t1626\t834\t654\t469\t843\t798\t920\t1257\t889\t1133\t718\t851\t1262\t847\nSYN0041\tsynBO5\t1844\t15611\t15315\t36770\t26297\t8396\t16199\t9727\t17583\t18690\t27250\t13763\t15123\t16574\t13658\t24350\t14478\nSYN0042\tsynBP6\t706\t729\t763\t1340\t961\t842\t764\t804\t1356\t916\t929\t574\t676\t773\t804\t915\t704\nSYN0043\tsynBQ0\t993\t975\t1258\t1594\t1252\t794\t868\t817\t1437\t787\t1227\t776\t971\t1106\t982\t1176\t682\nSYN0044\tsynBR1\t1802\t17787\t16809\t32765\t16144\t14251\t12626\t19621\t28033\t14253\t15227\t11515\t16992\t13012\t19333\t26078\t16516\nSYN0045\tsynBS2\t1167\t1042\t1522\t1664\t1246\t1161\t940\t827\t1969\t1156\t2456\t1119\t1014\t899\t1676\t1565\t974\nSYN0046\tsynBT3\t751\t2716\t2558\t2997\t2241\t1585\t1743\t1696\t3347\t2077\t2875\t2068\t2119\t1890\t2482\t2333\t1452\nSYN0047\tsynBU4\t2201\t30687\t33161\t36720\t33400\t29603\t24349\t29959\t41571\t26763\t36792\t24080\t27623\t25487\t27990\t41419\t17557\nSYN0048\tsynBV5\t1140\t2387\t2305\t3727\t2107\t1747\t1858\t2045\t2410\t2022\t2421\t1720\t1996\t2072\t2153\t2246\t1559\nSYN0049\tsynBW6\t712\t738\t667\t681\t806\t452\t429\t482\t740\t595\t495\t401\t376\t447\t654\t459\t383\nSYN0050\tsynBX0\t922\t3485\t5391\t5809\t4767\t2967\t3332\t3785\t4927\t3540\t4616\t2782\t3048\t4003\t2946\t4816\t2592\nSYN0051\tsynBY1\t1456\t14925\t28049\t23874\t15041\t11820\t16586\t20189\t23328\t10812\t21127\t14102\t19226\t26357\t11832\t23087\t16549\nSYN0052\tsynBZ2\t2752\t5371\t6030\t7645\t5693\t4455\t5693\t4373\t10116\t4581\t8324\t4980\t5806\t5997\t5982\t7138\t4300\nSYN0053\tsynCA3\t2396\t9971\t10386\t11959\t10172\t6041\t7663\t8729\t15902\t10327\t7249\t8178\t9950\t8623\t10833\t9374\t8085\nSYN0054\tsynCB4\t2532\t3944\t2468\t3934\t2924\t1438\t1447\t1818\t2664\t1766\t4554\t1812\t1294\t1973\t1827\t3176\t1973\nSYN0055\tsynCC5\t581\t790\t876\t1252\t809\t661\t754\t736\t1107\t843\t1148\t593\t818\t882\t943\t1096\t568\nSYN0056\tsynCD6\t1912\t872\t905\t770\t872\t626\t766\t915\t741\t920\t924\t633\t948\t839\t964\t1325\t490\nSYN0057\tsynCE0\t2651\t7926\t7104\t8129\t6023\t7706\t7888\t5286\t10126\t7632\t11087\t6275\t7599\t5756\t6264\t7875\t4145\nSYN0058\tsynCF1\t1105\t1658\t1841\t2286\t1262\t1448\t1233\t1032\t1476\t1711\t1639\t1205\t1526\t991\t1196\t1541\t843\nSYN0059\tsynCG2\t498\t7918\t9956\t14421\t10998\t6034\t7341\t6916\t8300\t6102\t7950\t6320\t6653\t6349\t9961\t11809\t4734\nSYN0060\tsynCH3\t603\t7836\t4798\t9726\t4903\t4543\t4196\t5169\t6577\t5802\t5558\t3758\t5755\t4255\t7607\t7511\t2231\nSYN0061\tsynCI4\t311\t2625\t1999\t3091\t2610\t1779\t1781\t1483\t2427\t1759\t2853\t1870\t2227\t2115\t2558\t3236\t1550\nSYN0062\tsynCJ5\t522\t3600\t5847\t8788\t8612\t3898\t3834\t2842\t5777\t2745\t4484\t3654\t4931\t4994\t4433\t4899\t2576\nSYN0063\tsynCK6\t2851\t4517\t4562\t7209\t4022\t3051\t2840\t3380\t6274\t4455\t4790\t2729\t4396\t5252\t4241\t4242\t3009\nSYN0064\tsynCL0\t590\t10618\t11221\t13185\t9631\t8784\t7950\t8079\t12988\t9612\t12137\t7967\t9351\t10477\t9979\t12978\t6177\nSYN0065\tsynCM1\t2857\t46376\t43275\t63363\t52184\t27805\t31459\t25490\t36228\t24633\t36069\t19852\t28571\t31534\t35818\t35183\t20769\nSYN0066\tsynCN2\t2920\t2042\t2271\t3094\t2327\t2318\t1872\t2085\t3278\t2061\t2906\t1783\t2785\t2974\t2994\t2867\t1922\nSYN0067\tsynCO3\t1081\t1457\t1120\t1697\t1186\t583\t568\t655\t958\t880\t1050\t868\t762\t1088\t1201\t1390\t725\nSYN0068\tsynCP4\t1694\t15397\t11721\t25845\t10737\t11809\t9992\t13651\t18125\t13567\t19910\t8042\t11178\t12795\t13545\t17617\t11338\nSYN0069\tsynCQ5\t1722\t9375\t9862\t17451\t11823\t7884\t10359\t9446\t13553\t9296\t14048\t7987\t11525\t11922\t10195\t17994\t8068\nSYN0070\tsynCR6\t1443\t7800\t9955\t12704\t6160\t3538\t4856\t7129\t8583\t4653\t8575\t5030\t6986\t7312\t7988\t6457\t3547\nSYN0071\tsynCS0\t468\t1989\t1951\t2930\t1881\t1377\t2221\t1804\t1652\t1768\t2404\t1477\t2624\t1422\t2552\t2535\t1048\nSYN0072\tsynCT1\t2346\t10198\t6774\t14258\t10858\t5600\t5820\t4949\t11444\t5834\t13917\t7912\t8114\t8448\t10934\t12624\t3833\nSYN0073\tsynCU2\t2837\t36982\t43927\t52069\t35453\t27421\t35566\t34230\t48665\t28097\t41164\t33913\t33819\t32296\t39231\t45128\t23703\nSYN0074\tsynCV3\t2947\t9008\t10271\t14499\t10329\t6801\t9492\t9256\t12670\t8760\t9829\t7275\t8907\t9652\t9447\t11034\t6083\nSYN0075\tsynCW4\t2029\t35950\t47001\t41191\t35998\t30884\t30509\t26381\t50546\t27239\t43149\t32013\t39563\t41872\t37667\t43420\t23859\nSYN0076\tsynCX5\t2907\t35504\t34112\t40759\t30549\t34815\t33680\t33957\t43745\t36253\t54035\t33154\t40477\t18732\t35447\t50367\t23240\nSYN0077\tsynCY6\t1881\t75867\t99143\t118263\t84156\t54913\t49367\t66490\t77784\t47174\t69388\t56870\t95146\t64224\t76317\t62707\t49188\nSYN0078\tsynCZ0\t445\t554\t1043\t981\t708\t865\t815\t655\t855\t917\t864\t527\t811\t754\t969\t1215\t473\nSYN0079\tsynDA1\t472\t7123\t5802\t8061\t5829\t3233\t4924\t5447\t8823\t4353\t6339\t5503\t3448\t6032\t5912\t6166\t4763\nSYN0080\tsynDB2\t2266\t3403\t3729\t5903\t3916\t2425\t3790\t2986\t4058\t3826\t4305\t3194\t3090\t3575\t3945\t4817\t2203\nSYN0081\tsynDC3\t2065\t2862\t2466\t4504\t2659\t1520\t3068\t1793\t3788\t1800\t4006\t2271\t3303\t2561\t2588\t4513\t1489\nSYN0082\tsynDD4\t1336\t15026\t24587\t24684\t22556\t16433\t21487\t21009\t28075\t34966\t37005\t17537\t25325\t16871\t24365\t22561\t26213\nSYN0083\tsynDE5\t1712\t13452\t12201\t16004\t13416\t6007\t8988\t5975\t13634\t9530\t12719\t6050\t7359\t8734\t7978\t12436\t5846\nSYN0084\tsynDF6\t2950\t29665\t19518\t34248\t17929\t10982\t12921\t11420\t23967\t11671\t24189\t17760\t17709\t15208\t16676\t30509\t14457\nSYN0085\tsynDG0\t2476\t4476\t5892\t7013\t5511\t4527\t5012\t3979\t6621\t4838\t3984\t3054\t5507\t5090\t5735\t5842\t3491\nSYN0086\tsynDH1\t2714\t30293\t31166\t23533\t21402\t17002\t24811\t14650\t29957\t17683\t25941\t18146\t18158\t20361\t22191\t38057\t16587\nSYN0087\tsynDI2\t921\t2281\t2084\t2975\t2222\t1575\t1657\t1603\t2494\t1653\t2078\t1299\t1592\t1790\t1849\t1955\t1383\nSYN0088\tsynDJ3\t889\t1363\t1390\t2877\t1092\t1093\t1110\t1409\t2239\t1499\t1544\t705\t1059\t1436\t1350\t1123\t772\nSYN0089\tsynDK4\t426\t2664\t2943\t3643\t2522\t2081\t1817\t2038\t3363\t2615\t3210\t1911\t2651\t2844\t3119\t3230\t2039\nSYN0090\tsynDL5\t2227\t9733\t7858\t10346\t10129\t8224\t6271\t7988\t11048\t6662\t8314\t7962\t8791\t7501\t9621\t14261\t6167\nSYN0091\tsynDM6\t2158\t559\t629\t693\t447\t458\t384\t402\t592\t519\t636\t354\t461\t526\t630\t612\t380\nSYN0092\tsynDN0\t2930\t61070\t42799\t41354\t37477\t36574\t34507\t37133\t63147\t48389\t42508\t36929\t38247\t50192\t43330\t58775\t25706\nSYN0093\tsynDO1\t916\t1472\t1900\t2588\t1601\t1158\t1392\t1216\t2016\t1314\t1815\t1175\t1559\t1417\t1556\t2058\t1291\nSYN0094\tsynDP2\t1255\t2734\t1934\t4079\t2261\t1755\t1316\t2133\t3216\t2145\t1676\t1771\t2551\t1618\t2293\t2217\t1522\nSYN0095\tsynDQ3\t865\t1424\t1572\t1952\t1169\t924\t1028\t973\t1395\t1075\t1464\t803\t1389\t1226\t1458\t1270\t913\nSYN0096\tsynDR4\t2381\t4726\t3759\t6283\t2743\t3086\t3690\t3580\t3958\t4166\t2992\t2268\t2578\t3651\t2831\t2318\t5156\nSYN0097\tsynDS5\t797\t885\t568\t931\t511\t382\t657\t423\t718\t676\t626\t649\t620\t680\t674\t662\t514\nSYN0098\tsynDT6\t679\t2273\t3559\t3950\t2932\t1990\t2149\t2209\t4354\t2681\t3798\t2778\t2098\t2677\t2925\t2556\t2276\nSYN0099\tsynDU0\t1405\t1862\t1766\t2295\t1633\t1574\t1314\t1514\t2226\t1487\t1953\t1232\t1540\t1344\t1851\t2116\t1148\nSYN0100\tsynDV1\t1777\t776\t981\t1590\t768\t732\t735\t817\t1629\t934\t1087\t730\t842\t901\t965\t1301\t457\nSYN0101\tsynDW2\t1659\t5108\t5109\t8335\t6212\t5114\t4325\t4743\t7643\t4213\t5801\t4991\t6388\t5807\t5340\t6259\t4422\nSYN0102\tsynDX3\t1329\t4547\t3852\t5133\t3236\t2706\t3856\t4006\t3448\t4377\t2915\t2948\t4575\t3477\t4427\t4728\t4050\nSYN0103\tsynDY4\t2380\t40982\t34282\t57493\t33066\t26945\t30517\t38658\t42499\t27942\t46914\t27921\t28852\t32954\t56041\t51038\t27154\nSYN0104\tsynDZ5\t460\t2567\t2975\t4266\t2535\t1395\t1779\t1737\t2328\t1816\t2685\t1808\t2154\t2098\t2254\t3140\t1666\nSYN0105\tsynEA6\t1875\t18861\t33251\t37533\t27129\t12944\t21082\t19698\t17146\t16068\t23451\t15658\t14388\t19521\t17303\t23599\t11623\nSYN0106\tsynEB0\t2254\t14027\t17071\t16795\t12541\t9043\t12406\t7041\t15762\t10594\t17692\t9497\t13249\t9273\t9564\t16017\t10032\nSYN0107\tsynEC1\t620\t11812\t14949\t20906\t11019\t10600\t12356\t11003\t15414\t9713\t15859\t10404\t14962\t11939\t18554\t13003\t8663\nSYN0108\tsynED2\t2627\t2056\t3150\t5036\t2143\t2519\t4174\t2112\t3549\t2571\t3536\t2408\t2167\t2523\t2955\t2985\t1888\nSYN0109\tsynEE3\t2858\t15359\t16458\t25045\t14751\t11769\t12964\t13282\t17820\t14532\t19407\t11991\t14104\t12839\t14303\t14595\t10403\nSYN0110\tsynEF4\t659\t1916\t1660\t2949\t1957\t1523\t1574\t1350\t2970\t1804\t1984\t1594\t1646\t1561\t2131\t1982\t1011\nSYN0111\tsynEG5\t2037\t67667\t73366\t140720\t62155\t44729\t57056\t60540\t86927\t70976\t68416\t46519\t64830\t59927\t57036\t69795\t40956\nSYN0112\tsynEH6\t2469\t46987\t51847\t59839\t49448\t22857\t34285\t29702\t32335\t29362\t44061\t36603\t27594\t32327\t45129\t43750\t22628\nSYN0113\tsynEI0\t1765\t3680\t3585\t5267\t2844\t1943\t2594\t2267\t3638\t3602\t3011\t2743\t2932\t2476\t2735\t3794\t2433\nSYN0114\tsynEJ1\t2524\t6243\t10044\t11206\t7630\t4672\t4179\t7318\t7793\t5028\t7102\t5721\t5489\t5991\t5744\t7090\t5333\nSYN0115\tsynEK2\t745\t1102\t1185\t1498\t1135\t953\t824\t1189\t877\t525\t1444\t572\t1081\t1174\t1063\t1310\t692\nSYN0116\tsynEL3\t386\t1551\t1864\t3180\t3262\t1795\t1623\t1827\t4299\t2299\t2141\t2148\t3716\t2424\t2230\t3759\t1141\nSYN0117\tsynEM4\t2756\t3841\t2931\t4559\t1535\t2061\t2221\t2783\t3442\t2178\t3861\t1456\t1944\t1797\t1987\t3557\t1880\nSYN0118\tsynEN5\t1253\t4991\t5656\t8456\t5648\t4088\t4736\t3670\t6397\t4685\t5842\t3556\t5527\t4932\t5825\t6521\t3684\nSYN0119\tsynEO6\t586\t1002\t1378\t1421\t988\t653\t882\t751\t1409\t1173\t1069\t734\t1080\t975\t1096\t1107\t717\nSYN0120\tsynEP0\t2051\t22592\t18530\t25857\t22138\t9633\t10663\t15152\t16642\t13829\t15862\t11947\t10267\t14524\t18849\t20005\t13614\nSYN0121\tsynEQ1\t351\t2587\t2936\t4300\t2307\t1712\t2421\t1964\t2798\t2237\t2640\t1882\t2394\t2123\t2638\t2828\t1629\nSYN0122\tsynER2\t2280\t30140\t27700\t37760\t17238\t11078\t13587\t15503\t48965\t14576\t23734\t16077\t32296\t23105\t34986\t24274\t24690\nSYN0123\tsynES3\t1005\t3398\t3790\t5310\t3218\t2304\t2710\t2509\t3451\t2934\t3625\t2289\t3174\t2653\t2639\t3635\t1690\nSYN0124\tsynET4\t638\t1593\t2193\t2571\t1937\t1475\t1414\t1716\t2484\t1597\t2133\t1559\t1889\t1618\t1858\t2282\t1385\nSYN0125\tsynEU5\t2888\t6885\t7269\t10093\t7309\t4072\t5507\t4081\t6032\t5226\t7097\t4295\t5103\t4608\t5752\t6350\t3858\nSYN0126\tsynEV6\t1916\t8528\t10729\t10382\t9494\t6231\t7045\t5613\t11825\t8606\t10123\t7622\t7665\t6642\t8156\t9238\t6483\nSYN0127\tsynEW0\t462\t171\t290\t396\t170\t211\t167\t212\t406\t167\t207\t162\t226\t158\t184\t338\t93\nSYN0128\tsynEX1\t2392\t7669\t12924\t9522\t9038\t5264\t6043\t3785\t10303\t3614\t6900\t5629\t7098\t8508\t6255\t8752\t6659\nSYN0129\tsynEY2\t1248\t9264\t10555\t14790\t9631\t9014\t9347\t6831\t9907\t6943\t7685\t7881\t8990\t6992\t7801\t11437\t6667\nSYN0130\tsynEZ3\t435\t1770\t2562\t2325\t2011\t1375\t1396\t2211\t2537\t1355\t2213\t1652\t1915\t1820\t1717\t2104\t1298\nSYN0131\tsynFA4\t2071\t39383\t34594\t35034\t33028\t17504\t29046\t17935\t28568\t20261\t40688\t18863\t25969\t27142\t43090\t32607\t20097\nSYN0132\tsynFB5\t1687\t1931\t1576\t2197\t1637\t969\t1640\t1241\t1940\t1312\t1395\t960\t1717\t1439\t1246\t2092\t1042\nSYN0133\tsynFC6\t1576\t1647\t1391\t2124\t1629\t1479\t1561\t1850\t2331\t1488\t1830\t1536\t2403\t1775\t2115\t3176\t1213\nSYN0134\tsynFD0\t2528\t29821\t35923\t37118\t34266\t17427\t20997\t15845\t29544\t18044\t30225\t19039\t17241\t26163\t23175\t26287\t12074\nSYN0135\tsynFE1\t810\t1879\t1374\t1720\t1235\t976\t1213\t1466\t1652\t1268\t2153\t1202\t1319\t932\t1633\t1846\t763\nSYN0136\tsynFF2\t1322\t3257\t4638\t4747\t4575\t2458\t4123\t3707\t7165\t3481\t6393\t3957\t4865\t3894\t5197\t5774\t2904\nSYN0137\tsynFG3\t2528\t5352\t6067\t8249\t6931\t4442\t5390\t4660\t5404\t5534\t10603\t3844\t6415\t4797\t5624\t7579\t4446\nSYN0138\tsynFH4\t2441\t13857\t15755\t24404\t13689\t11879\t10885\t11264\t15679\t11334\t17122\t8997\t11253\t13388\t14148\t15795\t7893\nSYN0139\tsynFI5\t2899\t23006\t32903\t46303\t21816\t24274\t41160\t20774\t36925\t29365\t29814\t15691\t23762\t19103\t22778\t33666\t17221\nSYN0140\tsynFJ6\t1073\t684\t759\t796\t703\t560\t617\t585\t812\t501\t822\t407\t556\t662\t778\t630\t478\nSYN0141\tsynFK0\t1736\t13634\t14041\t21399\t13024\t9162\t10225\t10412\t16325\t12315\t13639\t9503\t11311\t10101\t12807\t13386\t7714\nSYN0142\tsynFL1\t638\t3555\t4401\t5763\t4351\t2535\t3970\t2849\t5750\t3449\t4258\t3249\t3858\t2611\t4620\t4996\t2612\nSYN0143\tsynFM2\t1120\t185\t247\t277\t294\t166\t175\t181\t254\t168\t228\t162\t214\t199\t206\t258\t155\nSYN0144\tsynFN3\t1618\t4450\t5379\t7073\t5011\t3634\t3567\t3552\t5180\t2464\t4039\t3926\t3588\t3753\t4672\t4235\t3535\nSYN0145\tsynFO4\t642\t2415\t3856\t4420\t2605\t2524\t2568\t2309\t4365\t1939\t3706\t2414\t2680\t2981\t3420\t3714\t2154\nSYN0146\tsynFP5\t2547\t1781\t2328\t2671\t2050\t1200\t1235\t1708\t2931\t1460\t2049\t1435\t2040\t1842\t2260\t2034\t1041\nSYN0147\tsynFQ6\t2012\t9902\t15248\t16614\t13248\t8495\t10444\t8375\t12359\t9851\t12654\t8403\t9318\t9462\t10637\t12117\t7364\nSYN0148\tsynFR0\t1813\t1495\t1401\t2058\t1504\t911\t1648\t1267\t1712\t1448\t1404\t1129\t1240\t1520\t1089\t1694\t932\nSYN0149\tsynFS1\t2446\t7387\t10072\t12929\t9392\t6039\t7468\t5577\t11134\t6752\t9024\t5719\t7397\t6011\t6639\t9768\t4808\nSYN0150\tsynFT2\t2197\t6535\t4077\t10499\t5772\t2660\t3443\t4649\t7589\t6183\t4041\t5435\t5760\t4303\t5357\t7715\t3063\nSYN0151\tsynFU3\t1578\t7903\t6346\t17520\t8325\t5728\t6637\t6132\t5533\t8702\t7532\t5126\t8572\t7338\t6716\t9805\t3634\nSYN0152\tsynFV4\t372\t215\t293\t379\t255\t228\t246\t240\t369\t242\t362\t245\t269\t293\t314\t318\t173\nSYN0153\tsynFW5\t585\t1863\t2554\t2829\t2381\t1817\t2396\t2217\t2403\t1885\t3807\t1856\t2183\t2304\t2358\t2986\t1925\nSYN0154\tsynFX6\t2681\t6881\t7481\t8364\t5288\t4848\t3037\t4496\t4277\t6116\t6258\t4583\t4803\t5162\t5783\t7837\t5576\nSYN0155\tsynFY0\t2455\t15942\t11961\t21414\t16065\t11802\t11402\t12834\t21856\t13755\t20684\t9993\t12124\t13893\t9109\t8909\t7498\nSYN0156\tsynFZ1\t2646\t2979\t3628\t4215\t3216\t2636\t2443\t2250\t3295\t2231\t3441\t2935\t2633\t2359\t2944\t3648\t2652\nSYN0157\tsynGA2\t307\t1278\t1136\t1318\t746\t751\t690\t703\t1312\t708\t1180\t671\t902\t907\t1062\t1056\t594\nSYN0158\tsynGB3\t2518\t11621\t9357\t9196\t9228\t6974\t5345\t8242\t7710\t4210\t7453\t6223\t10732\t4417\t6606\t7802\t4625\nSYN0159\tsynGC4\t1815\t2235\t2097\t4417\t1707\t2176\t1730\t1825\t2052\t1644\t3481\t1288\t2045\t2162\t2802\t2866\t1798\nSYN0160\tsynGD5\t988\t22339\t29522\t29337\t22600\t15222\t21283\t19729\t33359\t26663\t29644\t23801\t26102\t22985\t28741\t34214\t16429\nSYN0161\tsynGE6\t2667\t9255\t12572\t14564\t10734\t7606\t8289\t6114\t11308\t8891\t8462\t5780\t8291\t6753\t11216\t12027\t6068\nSYN0162\tsynGF0\t1650\t4089\t3395\t5102\t4486\t2949\t2642\t2961\t4653\t3852\t4766\t3120\t3690\t3295\t3693\t4006\t2750\nSYN0163\tsynGG1\t2808\t5494\t4914\t7370\t4562\t3381\t4595\t4060\t6110\t4018\t5454\t3962\t4148\t3866\t4507\t4179\t2871\nSYN0164\tsynGH2\t1024\t1823\t1828\t2576\t1757\t1273\t1392\t1688\t2227\t1539\t1937\t1335\t1563\t1530\t1702\t2113\t1339\nSYN0165\tsynGI3\t2201\t26444\t16057\t20392\t12427\t9736\t9616\t9801\t20744\t10260\t15509\t9659\t10620\t11391\t10295\t13444\t6898\nSYN0166\tsynGJ4\t849\t351\t417\t406\t365\t203\t269\t304\t482\t250\t457\t269\t241\t403\t419\t414\t306\nSYN0167\tsynGK5\t459\t714\t737\t1133\t747\t580\t486\t598\t936\t765\t703\t533\t654\t474\t697\t1077\t506\nSYN0168\tsynGL6\t1323\t46522\t51532\t66793\t47237\t34652\t34235\t34605\t56408\t34219\t60211\t30040\t32938\t42817\t40407\t48386\t33905\nSYN0169\tsynGM0\t2312\t4935\t3372\t5664\t3806\t3069\t3892\t3713\t6291\t3746\t4549\t3543\t5166\t4526\t5236\t5125\t3202\nSYN0170\tsynGN1\t1168\t4712\t5198\t7950\t5738\t4104\t3826\t5010\t7056\t4608\t4334\t3790\t5079\t4734\t5443\t6331\t3336\nSYN0171\tsynGO2\t2332\t4329\t3164\t5842\t3586\t2300\t3936\t4865\t6087\t4367\t7001\t3054\t4486\t3855\t5804\t4452\t3317\nSYN0172\tsynGP3\t2115\t1856\t2219\t2745\t1833\t1501\t1426\t1483\t2420\t1595\t2073\t1591\t1708\t1662\t1880\t2140\t1315\nSYN0173\tsynGQ4\t2642\t9147\t12373\t17248\t10727\t10465\t8724\t8662\t11904\t11597\t13415\t7944\t8977\t10776\t8956\t12333\t6219\nSYN0174\tsynGR5\t457\t6117\t6673\t9351\t6301\t3577\t7128\t6327\t8258\t7236\t6167\t5230\t6596\t7042\t4837\t8703\t4862\nSYN0175\tsynGS6\t1182\t381\t759\t944\t391\t435\t414\t509\t575\t516\t501\t458\t446\t378\t470\t639\t520\nSYN0176\tsynGT0\t1882\t5928\t4729\t8036\t6099\t4794\t5140\t3995\t9456\t7193\t4895\t4451\t5156\t5341\t6842\t6310\t3078\nSYN0177\tsynGU1\t2914\t4667\t4068\t5670\t3327\t2974\t2743\t2449\t4483\t3955\t3971\t2498\t2679\t2280\t4044\t3347\t1447\nSYN0178\tsynGV2\t2070\t41920\t44297\t52557\t45078\t47026\t61524\t49101\t51439\t69028\t45230\t39479\t79303\t49201\t64622\t87318\t59642\nSYN0179\tsynGW3\t2872\t22054\t18398\t25144\t16982\t17668\t18108\t16417\t30164\t15589\t21111\t18844\t23537\t16434\t18960\t27517\t11604\nSYN0180\tsynGX4\t1786\t5068\t4617\t5849\t4809\t2504\t3944\t3253\t5543\t3210\t3852\t3167\t4006\t3275\t4656\t5230\t2508\nSYN0181\tsynGY5\t1216\t3657\t2085\t4669\t3832\t2169\t2151\t1904\t3339\t3195\t3502\t1819\t2844\t2595\t2861\t3131\t1730\nSYN0182\tsynGZ6\t800\t1677\t1807\t2346\t1359\t1327\t1884\t1697\t2415\t1418\t2162\t1360\t1726\t1915\t2037\t2544\t1201\nSYN0183\tsynHA0\t811\t481\t331\t664\t349\t363\t533\t331\t437\t333\t444\t306\t382\t342\t434\t541\t217\nSYN0184\tsynHB1\t921\t20986\t17928\t25460\t18739\t12536\t21363\t13246\t24256\t15024\t17646\t14117\t16041\t11907\t16957\t25828\t12178\nSYN0185\tsynHC2\t355\t1487\t1656\t1744\t1445\t935\t1524\t907\t1449\t860\t1612\t681\t850\t1090\t959\t816\t601\nSYN0186\tsynHD3\t2960\t3060\t2859\t7202\t3711\t2372\t3100\t3400\t3404\t2791\t3809\t2290\t2843\t3755\t2216\t3719\t2294\nSYN0187\tsynHE4\t2552\t10836\t9093\t13771\t9825\t7802\t6699\t8082\t10559\t8426\t13265\t7249\t8983\t12040\t10216\t10117\t7953\nSYN0188\tsynHF5\t1427\t2957\t3275\t3799\t3303\t2347\t2849\t2484\t4393\t3208\t3818\t3072\t2278\t2402\t2757\t2515\t1729\nSYN0189\tsynHG6\t2488\t3509\t3950\t4840\t4466\t1780\t1752\t3595\t2884\t2041\t3262\t2148\t3852\t2884\t4372\t2658\t1940\nSYN0190\tsynHH0\t1748\t54875\t67916\t68622\t59989\t38263\t55600\t41519\t60611\t41222\t42373\t44871\t46132\t53598\t45309\t65786\t29932\nSYN0191\tsynHI1\t2385\t35627\t54635\t67455\t49626\t37825\t50886\t39013\t34922\t30581\t51722\t50036\t41786\t50037\t37130\t48817\t29168\nSYN0192\tsynHJ2\t1231\t10801\t12010\t18019\t11594\t3819\t7277\t5476\t12629\t7180\t9368\t4905\t8304\t6227\t5203\t11322\t5302\nSYN0193\tsynHK3\t815\t48862\t49133\t60649\t46011\t32158\t32399\t37340\t56976\t37066\t49701\t28253\t41302\t32298\t40066\t45079\t31923\nSYN0194\tsynHL4\t2461\t5614\t5077\t10642\t5101\t3547\t4517\t6350\t5251\t4664\t6223\t3355\t5619\t4096\t4344\t4493\t3008\nSYN0195\tsynHM5\t1610\t2865\t2782\t4162\t2586\t2521\t2848\t2059\t2897\t2079\t2532\t1917\t3455\t2407\t2519\t3022\t1402\nSYN0196\tsynHN6\t1527\t4570\t5130\t4899\t4637\t2578\t3560\t3331\t5495\t3512\t4562\t3823\t5682\t3650\t4954\t4334\t2727\nSYN0197\tsynHO0\t674\t3737\t2577\t4254\t4076\t2550\t2709\t3144\t3772\t2904\t3288\t2581\t3353\t2576\t2340\t3259\t2254\nSYN0198\tsynHP1\t1718\t8252\t7499\t9625\t6486\t4086\t4681\t4554\t6633\t6202\t5911\t4382\t5299\t5982\t6363\t6888\t4346\nSYN0199\tsynHQ2\t1968\t37016\t46196\t53177\t33841\t21776\t47160\t22545\t42774\t22778\t57222\t22860\t36453\t27278\t46924\t30869\t16386\nSYN0200\tsynHR3\t2455\t17927\t17375\t27054\t16238\t10557\t15145\t11530\t11566\t21679\t22782\t9848\t13651\t14603\t20312\t23569\t11938\nSYN0201\tsynHS4\t1638\t9253\t7242\t9555\t4861\t4186\t6626\t5031\t7523\t8567\t9801\t5519\t7188\t5442\t8083\t7728\t3932\nSYN0202\tsynHT5\t1623\t5660\t5528\t9959\t5635\t4166\t4779\t5184\t7300\t4708\t5126\t4437\t6896\t5082\t7736\t8260\t3261\nSYN0203\tsynHU6\t870\t711\t630\t936\t703\t498\t460\t472\t714\t487\t724\t377\t550\t588\t566\t781\t404\nSYN0204\tsynHV0\t1881\t19936\t20528\t25559\t18415\t13532\t16620\t14277\t20685\t14858\t18711\t13335\t20220\t17484\t22095\t19400\t13326\nSYN0205\tsynHW1\t2069\t4446\t4635\t8455\t4491\t2340\t2168\t2812\t3960\t2779\t4429\t2281\t3055\t3033\t2943\t4176\t2262\nSYN0206\tsynHX2\t2066\t17256\t20866\t22426\t16162\t10396\t11868\t13378\t17890\t13683\t18269\t8935\t14594\t16485\t14291\t17651\t10800\nSYN0207\tsynHY3\t2826\t4747\t9329\t6296\t7912\t4359\t7401\t5313\t5803\t5900\t6709\t3882\t6400\t4694\t5913\t8805\t4358\nSYN0208\tsynHZ4\t594\t10373\t8056\t14245\t7619\t6406\t7432\t7630\t11660\t8255\t9383\t6144\t7829\t8620\t7743\t10086\t4994\nSYN0209\tsynIA5\t2028\t8067\t9025\t9253\t7400\t5015\t7504\t6241\t7290\t3441\t8124\t5260\t7504\t5998\t7096\t8528\t4873\nSYN0210\tsynIB6\t335\t660\t543\t505\t661\t545\t587\t793\t706\t492\t675\t542\t793\t479\t610\t1223\t443\nSYN0211\tsynIC0\t2669\t75834\t85837\t91084\t63126\t52741\t63797\t57821\t79840\t60011\t77760\t54636\t77365\t67480\t72386\t86743\t49528\nSYN0212\tsynID1\t2676\t3871\t3859\t5632\t3435\t2534\t2158\t2946\t4029\t2685\t3835\t2459\t3809\t2777\t3326\t3310\t2230\nSYN0213\tsynIE2\t2496\t130863\t100887\t183360\t109994\t93221\t99025\t102174\t136733\t85928\t114132\t82862\t88405\t102198\t107239\t119556\t68267\nSYN0214\tsynIF3\t2968\t11713\t11180\t14831\t7396\t6414\t5957\t11205\t12460\t8585\t8712\t9180\t4833\t6582\t8930\t7336\t4715\nSYN0215\tsynIG4\t1384\t10283\t10454\t12069\t11104\t5612\t6751\t6369\t9118\t7511\t9430\t6266\t9092\t7466\t7331\t8162\t5373\nSYN0216\tsynIH5\t1861\t5127\t5818\t8020\t5587\t4388\t5375\t4364\t6898\t4350\t6145\t4659\t4318\t5277\t6079\t7332\t3707\nSYN0217\tsynII6\t961\t7857\t9594\t11130\t9566\t6257\t8043\t4302\t8951\t5913\t7891\t4854\t5978\t5405\t7862\t8876\t6183\nSYN0218\tsynIJ0\t1200\t4010\t4803\t6786\t5262\t3261\t4047\t3734\t5819\t3682\t4998\t3585\t4261\t4137\t4692\t5594\t3032\nSYN0219\tsynIK1\t2838\t7825\t8259\t11390\t7873\t5479\t6851\t6823\t10443\t6123\t9612\t7840\t7039\t8262\t8551\t9159\t5300\nSYN0220\tsynIL2\t2063\t14406\t22126\t25929\t20052\t8782\t9015\t12881\t16859\t11582\t12058\t13577\t15870\t10528\t18663\t17681\t11601\nSYN0221\tsynIM3\t2903\t16681\t16300\t21560\t12741\t16251\t12700\t14670\t18067\t18784\t17962\t10351\t16400\t15368\t20490\t12590\t9868\nSYN0222\tsynIN4\t2559\t15143\t17580\t23644\t15592\t12792\t11480\t14803\t21460\t12834\t20042\t13873\t15948\t15724\t11167\t20083\t11030\nSYN0223\tsynIO5\t2398\t4793\t6881\t6948\t5128\t2762\t3076\t4112\t3128\t5481\t6896\t5721\t6500\t5213\t4139\t6697\t2277\nSYN0224\tsynIP6\t1806\t26755\t31615\t32582\t28313\t18674\t20781\t17195\t33484\t22380\t28960\t23651\t20419\t24001\t29968\t26745\t17283\nSYN0225\tsynIQ0\t1714\t20012\t18155\t33330\t20237\t11441\t16612\t13641\t23086\t15933\t14711\t13436\t16228\t13247\t16101\t18287\t12064\nSYN0226\tsynIR1\t1075\t12857\t15021\t23490\t12429\t10274\t13857\t12553\t20143\t13691\t17676\t12240\t14668\t13244\t13846\t17759\t8808\nSYN0227\tsynIS2\t2130\t36405\t39703\t62993\t33457\t27003\t23536\t25470\t45236\t34500\t45432\t38981\t40261\t24338\t47133\t51163\t18876\nSYN0228\tsynIT3\t2245\t6854\t7036\t8719\t6689\t5240\t5659\t5397\t6319\t4461\t8485\t4889\t5692\t5555\t6988\t7834\t4086\nSYN0229\tsynIU4\t1857\t3686\t3923\t4220\t4353\t2713\t3082\t2427\t4128\t3872\t3180\t3307\t1996\t1978\t3520\t3996\t1784\nSYN0230\tsynIV5\t734\t1061\t1634\t2872\t912\t861\t1063\t739\t1190\t1332\t1266\t1118\t1713\t952\t1101\t1010\t913\nSYN0231\tsynIW6\t2576\t11070\t18007\t11502\t12721\t15145\t11996\t9383\t11101\t12123\t12300\t6307\t14752\t10219\t12702\t17726\t7627\nSYN0232\tsynIX0\t706\t1070\t1453\t2038\t1363\t822\t1008\t870\t1326\t1096\t1199\t902\t1094\t996\t1016\t1429\t705\nSYN0233\tsynIY1\t2628\t5501\t5841\t8009\t4948\t3654\t4101\t3545\t6639\t3508\t5293\t3501\t4432\t4711\t4662\t5016\t3476\nSYN0234\tsynIZ2\t993\t8594\t9630\t12510\t8692\t5704\t8047\t6697\t8354\t5923\t8370\t5829\t6935\t7344\t8167\t8528\t5216\nSYN0235\tsynJA3\t2296\t11368\t11904\t14978\t11088\t8283\t12460\t7601\t11324\t12444\t9260\t5066\t8546\t6505\t10773\t10962\t7563\nSYN0236\tsynJB4\t710\t961\t1309\t1626\t790\t555\t768\t558\t967\t523\t765\t637\t751\t833\t879\t773\t588\nSYN0237\tsynJC5\t1688\t4566\t4234\t7892\t4805\t3796\t4493\t3587\t6976\t4239\t6753\t3146\t5242\t4027\t4467\t6486\t3799\nSYN0238\tsynJD6\t672\t4683\t7537\t8973\t5933\t3739\t4733\t4349\t6616\t5495\t5612\t3543\t4768\t3611\t4272\t5056\t3386\nSYN0239\tsynJE0\t1371\t1464\t2012\t2363\t1616\t998\t1187\t1335\t1903\t1324\t1702\t1029\t1661\t1259\t1544\t1935\t987\nSYN0240\tsynJF1\t715\t1402\t1922\t2558\t1542\t1359\t1403\t1453\t2523\t1410\t1703\t1468\t1933\t1849\t1710\t2021\t948\nSYN0241\tsynJG2\t1197\t3251\t5066\t5413\t2463\t3396\t2787\t3199\t5845\t2849\t6102\t3091\t3830\t2689\t4215\t4335\t1778\nSYN0242\tsynJH3\t1725\t5045\t3233\t8119\t5591\t2792\t4599\t3530\t5108\t3557\t4528\t2348\t2943\t3086\t2811\t6463\t2439\nSYN0243\tsynJI4\t2450\t3283\t3133\t6164\t3183\t2874\t2311\t2917\t4111\t4153\t3641\t2834\t3647\t3496\t3540\t3883\t2293\nSYN0244\tsynJJ5\t2231\t8546\t11583\t12378\t9124\t8055\t7581\t7135\t11551\t8288\t8808\t5899\t7647\t7748\t8897\t10628\t5669\nSYN0245\tsynJK6\t1077\t1448\t1489\t1937\t1412\t1324\t1262\t1199\t2073\t1240\t1724\t1113\t1316\t1395\t1482\t1837\t948\nSYN0246\tsynJL0\t448\t239\t215\t346\t203\t129\t170\t155\t229\t126\t190\t119\t196\t171\t264\t239\t91\nSYN0247\tsynJM1\t2829\t13377\t15110\t22030\t13229\t10219\t10050\t8959\t12057\t16269\t14191\t13722\t16969\t12995\t10394\t12414\t9539\nSYN0248\tsynJN2\t1584\t48449\t43932\t92355\t44603\t42384\t34537\t67897\t59382\t28224\t55244\t44098\t34164\t44355\t45959\t50800\t49374\nSYN0249\tsynJO3\t512\t2067\t2594\t3293\t2251\t1242\t1518\t1507\t2209\t1857\t2519\t1407\t1742\t1976\t2084\t2210\t1180\nSYN0250\tsynJP4\t2799\t45557\t38399\t51862\t52977\t31252\t35132\t31584\t72882\t51783\t35072\t40765\t39220\t37316\t32766\t64705\t34490\nSYN0251\tsynJQ5\t725\t440\t572\t593\t335\t236\t380\t417\t418\t339\t407\t254\t343\t331\t247\t375\t211\nSYN0252\tsynJR6\t1040\t14646\t17630\t12183\t13662\t11676\t9829\t13277\t13671\t11003\t15345\t10007\t15721\t13532\t9419\t13339\t7302\nSYN0253\tsynJS0\t1085\t4071\t3599\t4525\t3572\t3063\t3952\t2953\t5531\t3434\t4146\t2492\t3983\t3065\t4576\t4582\t2564\nSYN0254\tsynJT1\t497\t1904\t1589\t2741\t1526\t1311\t1633\t1555\t2122\t1405\t2024\t1223\t1505\t1453\t1925\t1752\t1196\nSYN0255\tsynJU2\t843\t5063\t4655\t7072\t4533\t3609\t2775\t3543\t5607\t3333\t3259\t1401\t3612\t3026\t5415\t3730\t1814\nSYN0256\tsynJV3\t1051\t4878\t6375\t4795\t2809\t2908\t3477\t2009\t4556\t2952\t6032\t3542\t4020\t2637\t4067\t5640\t2109\nSYN0257\tsynJW4\t1143\t1674\t1091\t1169\t1416\t1281\t1401\t1958\t1662\t1089\t1834\t850\t1986\t1990\t1517\t1767\t1273\nSYN0258\tsynJX5\t2928\t26012\t47884\t65894\t53506\t22270\t33126\t29284\t42918\t19994\t25310\t45873\t37513\t36379\t31776\t43434\t20857\nSYN0259\tsynJY6\t1568\t871\t1021\t1472\t829\t765\t975\t740\t1431\t776\t1000\t791\t1441\t894\t762\t1328\t672\nSYN0260\tsynJZ0\t524\t4922\t6250\t9446\t7815\t4157\t4775\t5133\t5948\t4504\t5725\t5377\t3432\t2894\t4622\t5154\t3124\nSYN0261\tsynKA1\t348\t114\t175\t172\t184\t99\t145\t145\t160\t104\t180\t125\t204\t111\t147\t166\t141\nSYN0262\tsynKB2\t1119\t8238\t8159\t18021\t7155\t5458\t5115\t5227\t10668\t5587\t7630\t7474\t8711\t7467\t9489\t5867\t7979\nSYN0263\tsynKC3\t2634\t14677\t17090\t21457\t13841\t10730\t9897\t8528\t16604\t9898\t13604\t8927\t9296\t12720\t11500\t14263\t8434\nSYN0264\tsynKD4\t1440\t3052\t4927\t6844\t2797\t2784\t3172\t2020\t2461\t2925\t3330\t2907\t3343\t4292\t2360\t3871\t2156\nSYN0265\tsynKE5\t843\t4789\t6032\t8090\t6412\t3752\t5791\t3899\t7543\t3507\t6683\t5447\t4332\t5013\t5927\t8463\t3386\nSYN0266\tsynKF6\t2413\t8878\t7342\t7790\t8981\t4913\t6168\t6215\t6915\t6773\t8657\t4907\t3631\t5524\t6706\t11268\t6224\nSYN0267\tsynKG0\t2244\t31331\t18261\t31342\t25732\t19176\t30758\t19315\t23362\t20467\t21060\t22570\t18415\t23542\t23840\t33656\t17202\nSYN0268\tsynKH1\t1665\t3384\t3507\t4127\t2856\t2648\t2677\t2936\t3372\t2061\t4393\t2151\t3247\t2572\t3393\t3358\t2252\nSYN0269\tsynKI2\t2945\t77167\t78888\t129829\t73470\t55476\t47004\t47704\t79133\t105773\t77053\t99551\t97712\t101561\t75082\t55488\t45487\nSYN0270\tsynKJ3\t2282\t17658\t15160\t27180\t14031\t9392\t17536\t15947\t23249\t17051\t24568\t12777\t17227\t13118\t12624\t16432\t10247\nSYN0271\tsynKK4\t2151\t1851\t2039\t2517\t1914\t1980\t1581\t1671\t3436\t1607\t2442\t1342\t1757\t1602\t2851\t3089\t771\nSYN0272\tsynKL5\t1807\t3081\t3811\t4900\t3926\t2962\t3056\t3133\t3844\t2830\t4079\t2560\t3482\t3694\t3579\t3938\t2636\nSYN0273\tsynKM6\t1732\t3609\t2521\t5621\t2679\t1169\t1978\t3011\t3272\t1579\t3554\t1716\t2800\t2946\t3243\t3380\t2591\nSYN0274\tsynKN0\t787\t1499\t1494\t1843\t1397\t1081\t1436\t1284\t1565\t1381\t1919\t1283\t1410\t1320\t1363\t2101\t1120\nSYN0275\tsynKO1\t761\t2063\t1874\t2443\t2513\t1852\t1501\t1160\t1906\t2021\t1061\t1081\t1534\t1445\t2038\t1613\t1242\nSYN0276\tsynKP2\t2418\t5064\t5061\t10408\t5841\t5233\t7465\t5893\t6948\t8091\t5850\t4436\t8186\t7066\t6014\t7797\t3937\nSYN0277\tsynKQ3\t2948\t10332\t7223\t13829\t8680\t7469\t10379\t10094\t16002\t8960\t11631\t6004\t9553\t8122\t11979\t11709\t6785\nSYN0278\tsynKR4\t324\t483\t690\t835\t461\t371\t402\t401\t591\t363\t557\t336\t441\t492\t342\t615\t272\nSYN0279\tsynKS5\t1006\t2504\t2701\t3227\t2325\t1739\t2163\t2363\t3697\t2113\t2491\t1984\t1868\t2017\t2632\t2983\t1711\nSYN0280\tsynKT6\t2721\t9733\t11751\t16368\t12240\t6202\t6624\t7120\t9792\t6807\t8377\t5688\t7230\t6535\t8675\t9036\t7727\nSYN0281\tsynKU0\t1504\t4889\t3735\t5476\t3820\t2353\t2996\t2664\t3587\t4435\t4499\t3154\t2103\t3515\t3589\t3714\t2447\nSYN0282\tsynKV1\t2222\t30433\t24417\t43285\t28810\t20005\t12728\t23159\t21593\t24024\t28577\t22262\t17621\t11612\t11962\t24118\t11827\nSYN0283\tsynKW2\t2575\t26691\t32001\t32657\t30236\t21236\t24112\t19649\t32583\t25516\t34129\t19814\t23965\t26306\t24700\t31764\t17081\nSYN0284\tsynKX3\t1069\t7726\t8211\t9401\t8390\t5009\t6855\t7697\t9396\t6381\t6308\t6199\t7221\t7012\t6599\t10100\t4619\nSYN0285\tsynKY4\t951\t2957\t3504\t7015\t4604\t2585\t3295\t2712\t3446\t2470\t3768\t2288\t4400\t3881\t5074\t5392\t3020\nSYN0286\tsynKZ5\t1207\t13076\t22211\t25846\t18888\t12819\t13182\t15035\t23353\t16444\t18841\t11072\t13057\t17945\t15543\t16660\t16795\nSYN0287\tsynLA6\t1619\t29425\t41755\t66111\t34451\t37136\t45438\t23438\t58567\t36653\t37712\t20865\t23958\t29977\t44132\t51393\t19410\nSYN0288\tsynLB0\t1352\t1258\t1759\t3200\t1749\t914\t987\t1431\t2126\t834\t1316\t1606\t1073\t2471\t2127\t1387\t1031\nSYN0289\tsynLC1\t912\t17811\t21068\t26646\t18117\t20890\t14556\t14459\t20247\t18507\t16973\t15564\t18454\t20609\t20581\t21749\t15386\nSYN0290\tsynLD2\t1547\t70481\t64186\t85846\t62694\t50301\t57493\t53608\t61210\t49938\t64466\t37141\t56842\t67506\t59826\t87034\t49671\nSYN0291\tsynLE3\t2497\t2242\t3028\t2369\t2543\t1933\t2393\t1818\t2872\t2119\t2423\t1863\t2340\t3808\t2360\t2704\t1503\nSYN0292\tsynLF4\t2157\t13078\t13609\t17509\t12352\t9433\t13838\t12170\t17981\t13215\t16306\t8696\t12324\t14483\t13153\t17613\t7086\nSYN0293\tsynLG5\t349\t1345\t1403\t2179\t1738\t818\t1132\t1502\t2393\t1668\t2156\t1506\t2055\t1784\t1372\t2485\t1326\nSYN0294\tsynLH6\t1848\t72492\t95359\t105390\t110284\t56011\t66320\t72848\t92547\t67059\t102108\t70153\t59641\t84722\t93757\t91814\t54156\nSYN0295\tsynLI0\t762\t4559\t4436\t6008\t3805\t3278\t3238\t3861\t5007\t3629\t3472\t2836\t4022\t4123\t4829\t4285\t2729\nSYN0296\tsynLJ1\t1795\t2271\t3697\t4040\t2995\t2802\t2498\t2164\t3172\t2224\t3088\t2184\t3046\t2926\t2530\t2991\t1636\nSYN0297\tsynLK2\t1740\t21544\t26220\t29235\t21508\t15838\t19606\t16113\t25848\t11091\t18324\t12501\t18215\t15370\t15938\t25558\t13466\nSYN0298\tsynLL3\t424\t2123\t2483\t3798\t3109\t2197\t2988\t2380\t3377\t2647\t2760\t1711\t3288\t2141\t3191\t2659\t2213\nSYN0299\tsynLM4\t2902\t4921\t4264\t6304\t4283\t4803\t5723\t5516\t6981\t5745\t8365\t4358\t5593\t4637\t5725\t8141\t4227\nSYN0300\tsynLN5\t601\t1590\t2291\t2445\t1527\t1029\t1515\t1468\t1830\t1160\t1766\t1264\t1751\t1146\t1628\t2126\t1076\nSYN0301\tsynLO6\t2175\t28341\t29708\t43482\t29878\t17310\t20814\t19319\t20718\t24780\t26984\t16931\t21240\t21911\t33379\t38286\t19068\nSYN0302\tsynLP0\t1558\t4940\t5766\t7556\t5786\t3024\t4338\t3272\t6686\t4714\t3993\t3356\t4870\t3913\t4792\t6779\t2972\nSYN0303\tsynLQ1\t2832\t12597\t9811\t15538\t11800\t9668\t11741\t9410\t17218\t11278\t14588\t9787\t12331\t11560\t13716\t11462\t8961\nSYN0304\tsynLR2\t576\t548\t624\t685\t520\t380\t402\t383\t854\t385\t464\t382\t581\t364\t375\t611\t355\nSYN0305\tsynLS3\t2921\t22116\t17700\t23986\t18210\t17349\t18973\t16955\t13710\t27017\t23761\t14915\t19364\t18666\t31980\t20266\t12774\nSYN0306\tsynLT4\t1257\t2761\t2617\t3684\t2719\t2118\t2057\t1389\t3227\t2072\t3336\t1938\t2689\t2703\t3312\t3864\t1718\nSYN0307\tsynLU5\t1371\t10912\t12000\t13979\t11314\t6533\t7354\t6285\t6750\t7729\t9594\t5820\t9582\t7009\t9145\t9732\t5579\nSYN0308\tsynLV6\t1809\t7384\t8209\t11578\t6650\t6829\t7411\t6313\t8488\t6999\t9711\t7105\t7664\t7955\t6806\t10569\t5334\nSYN0309\tsynLW0\t2057\t4737\t5547\t6747\t5962\t3346\t4091\t3886\t4795\t4018\t5801\t2307\t3704\t4962\t5539\t5936\t2631\nSYN0310\tsynLX1\t747\t1444\t1546\t2349\t1400\t1035\t1364\t1122\t1714\t1300\t1946\t1145\t1406\t1398\t1398\t1975\t923\nSYN0311\tsynLY2\t2578\t25100\t34372\t44761\t28925\t17635\t18797\t20880\t28408\t17045\t27574\t16580\t23833\t19864\t23580\t25877\t14383\nSYN0312\tsynLZ3\t1518\t1899\t2747\t3749\t2849\t1402\t1912\t1717\t3018\t1786\t2783\t1776\t1819\t2256\t2259\t2564\t1461\nSYN0313\tsynMA4\t1092\t17442\t14009\t22473\t12670\t8644\t9304\t11371\t19014\t10013\t15653\t9583\t13772\t10198\t10068\t13448\t7491\nSYN0314\tsynMB5\t550\t2842\t3562\t5323\t2760\t2022\t2208\t2620\t3760\t2319\t3176\t1873\t2103\t2422\t2485\t3975\t1832\nSYN0315\tsynMC6\t2752\t14663\t12862\t25516\t9989\t10218\t10528\t8935\t19585\t11399\t12369\t6892\t13352\t8944\t13409\t9723\t6165\nSYN0316\tsynMD0\t2345\t2104\t3719\t4202\t2223\t1440\t1539\t2243\t2563\t2035\t2737\t1732\t2712\t2843\t2200\t2754\t1830\nSYN0317\tsynME1\t2297\t14329\t12266\t17343\t13153\t9342\t9742\t9957\t15559\t7272\t12616\t6856\t15043\t13874\t15025\t19562\t10279\nSYN0318\tsynMF2\t452\t1435\t1195\t1826\t903\t874\t1057\t758\t1021\t837\t1368\t727\t983\t883\t1204\t1093\t754\nSYN0319\tsynMG3\t1792\t2571\t4466\t5415\t2701\t2381\t3105\t2688\t4896\t2784\t2944\t3898\t3062\t2735\t3188\t3731\t2444\nSYN0320\tsynMH4\t519\t1799\t2506\t3564\t2047\t1429\t1952\t1006\t1991\t1427\t1679\t976\t1586\t1098\t1757\t2947\t1619\nSYN0321\tsynMI5\t2285\t10124\t10844\t10412\t9668\t5536\t9447\t9985\t9869\t5829\t6573\t5860\t7060\t5184\t10039\t8399\t6460\nSYN0322\tsynMJ6\t1192\t856\t919\t968\t1072\t131\t129\t101\t135\t187\t184\t155\t200\t683\t596\t752\t398\nSYN0323\tsynMK0\t610\t3555\t3553\t5458\t2857\t2188\t2782\t3071\t4660\t1877\t2180\t1687\t1429\t10463\t11338\t13892\t8492\nSYN0324\tsynML1\t1598\t3427\t4642\t7081\t4533\t3734\t2510\t3405\t4610\t3851\t3679\t2467\t2928\t21638\t19301\t30730\t18583\nSYN0325\tsynMM2\t795\t2269\t2037\t3313\t2164\t1320\t1755\t2150\t2985\t5058\t7876\t4405\t6063\t1851\t2215\t2228\t1392\nSYN0326\tsynMN3\t1747\t678\t879\t836\t721\t463\t525\t668\t989\t3048\t4065\t2347\t3099\t1382\t1809\t1276\t1007\nSYN0327\tsynMO4\t1491\t1752\t1143\t1306\t1158\t1171\t1087\t908\t774\t1037\t1554\t745\t920\t950\t1185\t1367\t566\nSYN0328\tsynMP5\t2516\t1456\t1753\t2256\t1106\t382\t545\t407\t632\t453\t709\t384\t486\t4402\t4069\t6304\t2930\nSYN0329\tsynMQ6\t1902\t5903\t7643\t9574\t5056\t4968\t6274\t4379\t6932\t1113\t1518\t1067\t1318\t1623\t1554\t1374\t732\nSYN0330\tsynMR0\t1073\t1179\t1223\t2172\t934\t827\t936\t1200\t1375\t536\t676\t450\t693\t1187\t1239\t1353\t663\nSYN0331\tsynMS1\t2480\t47337\t38769\t67416\t42900\t40458\t40200\t34597\t63601\t43113\t35005\t30166\t53641\t188010\t164259\t191072\t112380\nSYN0332\tsynMT2\t2047\t3006\t3267\t4560\t2517\t2109\t2914\t2135\t2863\t2780\t3367\t1831\t2936\t3123\t2883\t3271\t1866\nSYN0333\tsynMU3\t349\t3458\t3725\t5858\t3643\t2444\t3126\t3201\t4663\t2582\t3442\t2827\t3517\t27512\t27445\t20092\t15646\nSYN0334\tsynMV4\t1696\t5172\t5454\t5988\t5721\t1641\t1874\t2026\t3995\t21659\t40217\t22986\t26234\t10995\t15805\t18793\t8839\nSYN0335\tsynMW5\t1796\t4987\t7633\t7337\t6649\t899\t786\t993\t1126\t11701\t14034\t10979\t10508\t5866\t7109\t5634\t4191\nSYN0336\tsynMX6\t534\t1313\t2191\t2907\t1776\t524\t660\t622\t1026\t2987\t2662\t2288\t3334\t5028\t9589\t6551\t4211\nSYN0337\tsynMY0\t537\t700\t569\t1170\t934\t654\t832\t681\t981\t143\t142\t108\t122\t930\t897\t907\t516\nSYN0338\tsynMZ1\t1141\t4122\t5462\t7092\t4895\t6648\t4460\t5125\t7578\t14700\t30175\t10397\t21547\t4248\t4700\t5180\t2411\nSYN0339\tsynNA2\t438\t2975\t5030\t6117\t3090\t748\t690\t701\t831\t3202\t4800\t2665\t3554\t2454\t3652\t3993\t2670\nSYN0340\tsynNB3\t319\t382\t522\t580\t429\t94\t120\t111\t137\t1872\t2462\t2163\t2200\t160\t202\t246\t108\nSYN0341\tsynNC4\t2116\t10852\t13099\t17092\t12056\t2102\t2908\t2411\t3304\t19163\t26402\t16826\t22455\t6426\t11787\t13883\t8868\nSYN0342\tsynND5\t2012\t572\t547\t741\t636\t2213\t2976\t2633\t4751\t1789\t2326\t1242\t2409\t272\t272\t317\t195\nSYN0343\tsynNE6\t359\t5718\t4523\t9376\t7783\t29485\t21173\t38919\t30519\t17340\t12497\t6992\t10950\t9968\t18854\t15979\t10138\nSYN0344\tsynNF0\t2283\t18690\t21930\t24471\t15034\t15761\t14218\t16241\t21433\t15906\t20328\t13003\t14033\t2344\t2838\t2686\t1751\nSYN0345\tsynNG1\t1289\t2202\t2260\t3357\t1985\t6411\t8098\t7492\t7955\t1650\t2429\t1501\t2380\t1250\t1827\t2031\t1428\nSYN0346\tsynNH2\t1546\t4434\t3460\t5864\t2580\t2828\t2803\t3282\t4034\t5687\t7985\t3628\t3985\t479\t572\t656\t303\nSYN0347\tsynNI3\t1980\t7675\t9238\t9415\t5252\t7203\t10333\t7738\t16508\t9540\t14485\t10216\t10680\t4757\t5234\t6730\t3195\nSYN0348\tsynNJ4\t307\t3689\t2511\t2695\t2749\t4489\t4346\t3917\t4166\t3023\t2842\t2785\t2026\t442\t553\t562\t264\nSYN0349\tsynNK5\t381\t999\t1316\t1528\t921\t3420\t3934\t3731\t6334\t2736\t3219\t2392\t3055\t1061\t1092\t1156\t697\nSYN0350\tsynNL6\t1905\t8079\t11186\t19623\t10885\t12088\t9597\t11433\t19286\t4737\t5147\t4068\t6148\t2146\t2536\t3633\t1889\nSYN0351\tsynNM0\t2292\t38196\t33334\t38481\t31482\t7818\t9468\t8054\t13066\t8412\t8529\t7266\t8111\t5186\t5595\t6467\t3353\nSYN0352\tsynNN1\t2256\t10170\t14154\t18830\t13050\t32741\t41242\t44338\t68075\t9097\t14413\t8767\t10529\t11567\t11969\t15835\t8170\nSYN0353\tsynNO2\t2714\t4045\t4721\t3342\t3243\t672\t659\t692\t832\t13053\t13703\t10213\t14669\t2841\t2846\t3972\t2476\nSYN0354\tsynNP3\t2305\t8856\t10869\t14573\t9159\t6443\t7147\t8252\t10102\t8618\t10821\t6850\t8809\t8533\t8378\t9674\t5161\nSYN0355\tsynNQ4\t2434\t787\t1153\t900\t784\t2427\t2501\t2924\t4189\t3119\t2712\t1946\t2642\t1587\t2254\t2368\t1417\nSYN0356\tsynNR5\t2434\t3431\t4783\t5070\t3609\t581\t661\t690\t764\t1269\t1449\t897\t1610\t436\t636\t592\t432\nSYN0357\tsynNS6\t2623\t4630\t3983\t5512\t2632\t29720\t23159\t26541\t23338\t1630\t1749\t1078\t1858\t3305\t4140\t3839\t1737\nSYN0358\tsynNT0\t2776\t15223\t15304\t19459\t9788\t12439\t7766\t10068\t11005\t9208\t17853\t13059\t9870\t14658\t13488\t15081\t8919\nSYN0359\tsynNU1\t2424\t3518\t5352\t4783\t5274\t467\t680\t668\t820\t7770\t13545\t6452\t5381\t984\t909\t1314\t473\nSYN0360\tsynNV2\t807\t6433\t6487\t8122\t8150\t19269\t18140\t16238\t26803\t3141\t4380\t3231\t2861\t3407\t4002\t4579\t2321\nSYN0361\tsynNW3\t2809\t26659\t25828\t34789\t27724\t89440\t137805\t118991\t164378\t13458\t17524\t12137\t15102\t15533\t15026\t19205\t10603\nSYN0362\tsynNX4\t722\t367\t509\t532\t648\t451\t440\t383\t584\t552\t487\t308\t376\t410\t414\t493\t326\nSYN0363\tsynNY5\t2209\t3952\t3795\t4998\t3138\t380\t444\t471\t574\t12102\t17771\t10305\t13022\t1667\t2013\t2439\t1303\nSYN0364\tsynNZ6\t328\t1497\t1550\t2111\t1164\t1364\t1358\t1003\t1323\t1044\t1223\t833\t1354\t2766\t3209\t3934\t2868\nSYN0365\tsynOA0\t1596\t3877\t4634\t4922\t4375\t11233\t11439\t11889\t16124\t3090\t3911\t3890\t4107\t19988\t30896\t41968\t21472\nSYN0366\tsynOB1\t2044\t21271\t22398\t25697\t20431\t43922\t58548\t53662\t97099\t4052\t4584\t3361\t4880\t2528\t2732\t3378\t1450\nSYN0367\tsynOC2\t2559\t3713\t4212\t5757\t3639\t2196\t3558\t3510\t5068\t497\t652\t419\t488\t1062\t840\t1209\t622\nSYN0368\tsynOD3\t2128\t4248\t4508\t5958\t4083\t1023\t1299\t1187\t1648\t5950\t8378\t5771\t7641\t19111\t19731\t18588\t14653\nSYN0369\tsynOE4\t2358\t20003\t19247\t22159\t24756\t51644\t27272\t60785\t83465\t16138\t30800\t11324\t13681\t15688\t12259\t22469\t10991\nSYN0370\tsynOF5\t2819\t5199\t6995\t8353\t6332\t8146\t11389\t9227\t14122\t4623\t7787\t3975\t4386\t5464\t4773\t7605\t3494\nSYN0371\tsynOG6\t2909\t5189\t1366\t6020\t2209\t2890\t2940\t2020\t2269\t2475\t2237\t1635\t2681\t1595\t1507\t1313\t742\nSYN0372\tsynOH0\t1081\t1473\t1336\t1972\t1532\t130\t124\t122\t266\t395\t599\t468\t504\t1263\t1283\t1847\t882\nSYN0373\tsynOI1\t1497\t1713\t2185\t2992\t1935\t509\t501\t447\t661\t4540\t5051\t3216\t3884\t374\t371\t380\t313\nSYN0374\tsynOJ2\t541\t559\t777\t587\t709\t100\t102\t101\t252\t564\t564\t528\t636\t1878\t2242\t2781\t2824\nSYN0375\tsynOK3\t2640\t3021\t3329\t4897\t3494\t4483\t5675\t4963\t6884\t4791\t5722\t3234\t4441\t399\t340\t399\t237\nSYN0376\tsynOL4\t1679\t969\t1444\t1547\t1313\t812\t1163\t999\t1631\t978\t1286\t963\t1486\t2876\t4130\t4624\t2830\nSYN0377\tsynOM5\t2008\t14357\t17078\t19115\t13140\t11223\t11092\t11544\t17106\t3902\t4576\t3653\t5151\t12352\t15723\t18237\t8977\nSYN0378\tsynON6\t2012\t12920\t12872\t20934\t13287\t1595\t1620\t1411\t2812\t54385\t76511\t59250\t66179\t13030\t12588\t15372\t9594\nSYN0379\tsynOO0\t921\t1547\t1276\t1634\t1644\t7093\t5890\t7363\t10994\t5348\t7824\t4897\t6922\t1083\t1342\t1516\t822\nSYN0380\tsynOP1\t820\t1062\t1139\t1032\t1291\t141\t160\t180\t359\t842\t1140\t747\t1666\t338\t246\t509\t239\nSYN0381\tsynOQ2\t594\t1835\t1809\t2442\t1705\t1185\t1497\t1577\t1967\t2882\t3884\t2407\t2979\t1437\t1815\t1914\t1233\nSYN0382\tsynOR3\t2055\t10092\t12097\t14125\t13182\t7172\t6944\t7130\t11457\t49244\t71823\t39441\t50475\t27842\t32365\t38091\t18636\nSYN0383\tsynOS4\t1052\t3291\t2820\t4939\t3412\t2413\t3112\t2547\t4029\t387\t254\t236\t277\t851\t1418\t879\t664\nSYN0384\tsynOT5\t1889\t851\t863\t1219\t648\t631\t599\t620\t754\t1748\t1776\t1429\t2267\t681\t717\t812\t333\nSYN0385\tsynOU6\t2175\t33577\t27672\t45172\t28922\t6395\t6807\t7100\t10897\t31584\t31279\t24704\t27458\t29870\t31944\t33726\t19827\nSYN0386\tsynOV0\t911\t1474\t1763\t2782\t1958\t2620\t3172\t2844\t4029\t1122\t1728\t1222\t1862\t2207\t1900\t3340\t1733\nSYN0387\tsynOW1\t446\t65\t103\t123\t107\t4\t9\t10\t21\t18\t17\t13\t31\t213\t271\t464\t170\nSYN0388\tsynOX2\t1478\t1392\t1513\t1906\t1647\t420\t501\t551\t728\t936\t1388\t1155\t1170\t167\t167\t196\t117\nSYN0389\tsynOY3\t2647\t55635\t42132\t77130\t47377\t31770\t58043\t37581\t46624\t184991\t311818\t210214\t176270\t42932\t56170\t46393\t29447\nSYN0390\tsynOZ4\t565\t7235\t6811\t10831\t9097\t7096\t6427\t7787\t9545\t5508\t8425\t4764\t11033\t6832\t6572\t16238\t3903\nSYN0391\tsynPA5\t2781\t31095\t26943\t38059\t22455\t4771\t5638\t4537\t8154\t28589\t33734\t17068\t26224\t10862\t10605\t15423\t8878\nSYN0392\tsynPB6\t777\t37263\t23802\t38672\t25696\t16916\t22393\t25883\t21527\t21701\t22919\t22378\t30443\t19350\t25486\t19652\t14854\nSYN0393\tsynPC0\t1335\t2467\t3885\t3745\t3369\t2897\t2808\t2702\t3028\t13506\t16077\t12559\t15963\t555\t476\t468\t276\nSYN0394\tsynPD1\t580\t894\t1496\t2153\t1462\t8146\t5287\t4115\t11648\t806\t1145\t1428\t1298\t3359\t3363\t3733\t2700\nSYN0395\tsynPE2\t557\t2290\t2217\t2613\t2495\t8160\t16510\t11215\t19853\t3970\t6030\t2892\t3436\t9609\t5978\t10891\t7086\nSYN0396\tsynPF3\t1373\t53182\t66609\t55566\t43329\t36411\t36238\t40155\t57388\t43543\t44630\t39634\t59858\t37421\t32861\t39251\t26320\nSYN0397\tsynPG4\t727\t6447\t10654\t10281\t7703\t18255\t19540\t18498\t29905\t5597\t7269\t4200\t7821\t3724\t2957\t3321\t2172\nSYN0398\tsynPH5\t1109\t1012\t922\t1443\t799\t1853\t2345\t1854\t2897\t705\t1088\t951\t989\t869\t744\t910\t545\nSYN0399\tsynPI6\t1723\t4282\t5552\t6824\t3918\t1977\t1545\t2250\t2931\t2859\t3368\t2173\t2966\t4355\t4944\t5572\t3791\nSYN0400\tsynPJ0\t1395\t5569\t4991\t6108\t4559\t2408\t2574\t4505\t5144\t27225\t23784\t25912\t30356\t10014\t8996\t11584\t7801\nSYN0401\tsynPK1\t1527\t4425\t5247\t5122\t4226\t1434\t1302\t1341\t1902\t3246\t4846\t3685\t4477\t3393\t4091\t4952\t2751\nSYN0402\tsynPL2\t2801\t13568\t23255\t20395\t19178\t10813\t12173\t11019\t26737\t18455\t15681\t9812\t14480\t13017\t16471\t20714\t9915\nSYN0403\tsynPM3\t2780\t7518\t4667\t11120\t5600\t1452\t1383\t1016\t2065\t24405\t35145\t23921\t29101\t2013\t2437\t1818\t1175\nSYN0404\tsynPN4\t2696\t3505\t6393\t5359\t4849\t13254\t21739\t18372\t28699\t1561\t2032\t1909\t2254\t3463\t3736\t4330\t2789\nSYN0405\tsynPO5\t376\t259\t293\t284\t298\t211\t168\t309\t355\t292\t273\t192\t293\t271\t365\t329\t158\nSYN0406\tsynPP6\t1798\t7431\t10385\t11925\t5320\t1141\t1665\t988\t2171\t16853\t25923\t20895\t28972\t7768\t6573\t7994\t4987\nSYN0407\tsynPQ0\t2651\t1445\t1374\t2237\t1363\t948\t915\t909\t1665\t2352\t4339\t2716\t2797\t1093\t1101\t1832\t796\nSYN0408\tsynPR1\t2144\t6159\t5828\t7759\t7903\t1721\t1392\t1403\t2001\t5127\t8887\t3945\t7342\t20681\t24603\t35405\t17318\nSYN0409\tsynPS2\t2604\t107892\t63646\t133605\t66386\t72626\t78721\t72278\t142614\t81404\t108167\t55603\t59190\t51684\t41982\t44001\t30326\nSYN0410\tsynPT3\t2319\t89462\t85663\t132672\t86600\t134790\t141822\t101225\t201338\t30435\t48246\t30346\t40260\t74346\t86674\t109773\t55963\nSYN0411\tsynPU4\t1589\t2928\t2075\t3251\t2274\t1090\t2282\t1882\t2163\t11799\t16662\t11521\t13225\t719\t540\t822\t452\nSYN0412\tsynPV5\t1555\t9877\t11345\t13419\t9605\t8369\t9298\t8485\t11210\t7415\t11863\t7171\t8833\t1372\t1419\t1459\t947\nSYN0413\tsynPW6\t2932\t45999\t57771\t75083\t31261\t26608\t43330\t36035\t48279\t13678\t16431\t11343\t15668\t32640\t43063\t59574\t28480\nSYN0414\tsynPX0\t1107\t3874\t4282\t5560\t3243\t899\t1038\t962\t1587\t3365\t3984\t3100\t3422\t1194\t1456\t1766\t985\nSYN0415\tsynPY1\t644\t798\t1633\t2994\t843\t235\t310\t294\t450\t210\t218\t234\t259\t1053\t1768\t2284\t994\nSYN0416\tsynPZ2\t1405\t5958\t4319\t4906\t6048\t27784\t40227\t39945\t30822\t3935\t7513\t6414\t5676\t17189\t26382\t18491\t15757\nSYN0417\tsynQA3\t595\t4480\t7390\t9925\t5199\t14157\t17256\t19672\t19068\t11693\t12909\t11700\t12742\t4748\t4400\t6505\t2597\nSYN0418\tsynQB4\t2677\t64435\t61109\t119736\t49504\t99568\t75200\t103485\t138323\t180623\t261562\t153283\t227287\t324751\t438300\t454301\t292506\nSYN0419\tsynQC5\t739\t7105\t8376\t10580\t11047\t10351\t7711\t5839\t11513\t8010\t10677\t7231\t7814\t1148\t1106\t1608\t1187\nSYN0420\tsynQD6\t569\t9266\t10342\t16460\t17942\t3866\t4649\t6071\t8378\t3516\t6782\t2585\t3933\t1841\t1945\t2075\t1964\nSYN0421\tsynQE0\t2663\t35083\t43991\t44702\t35267\t21538\t25179\t25261\t42753\t14192\t15375\t11797\t15065\t77755\t87878\t89675\t69470\nSYN0422\tsynQF1\t588\t1127\t1322\t1418\t1096\t667\t949\t819\t1271\t1911\t2482\t1959\t1764\t1149\t1015\t1260\t835\nSYN0423\tsynQG2\t1713\t28494\t23151\t32424\t23185\t12275\t11858\t6810\t17737\t22634\t20976\t12800\t16836\t138365\t171236\t161645\t134220\nSYN0424\tsynQH3\t1452\t7779\t10111\t14770\t8710\t7868\t9766\t6251\t11665\t3437\t4918\t3213\t3819\t25166\t40583\t40739\t22020\nSYN0425\tsynQI4\t1673\t27558\t29153\t55908\t32089\t6335\t11251\t6786\t9403\t28091\t29115\t19096\t40803\t63924\t100789\t56482\t59828\nSYN0426\tsynQJ5\t2776\t16413\t25722\t24020\t17267\t5429\t4930\t4817\t7584\t88749\t113187\t100674\t118081\t20749\t18674\t23800\t9086\nSYN0427\tsynQK6\t2381\t7712\t6725\t9109\t5665\t3417\t5798\t4276\t9051\t5223\t5764\t4533\t5431\t4898\t4688\t7170\t4703\nSYN0428\tsynQL0\t2337\t16500\t24808\t27053\t19863\t46641\t66607\t66119\t76234\t12212\t13406\t12838\t20940\t2552\t2671\t4164\t1921\nSYN0429\tsynQM1\t971\t9116\t17724\t10391\t5262\t5073\t6218\t7564\t14458\t10610\t10816\t6453\t9911\t1147\t1839\t1825\t788\nSYN0430\tsynQN2\t2236\t5313\t4055\t5926\t5417\t2840\t3454\t3690\t4977\t670\t1065\t593\t967\t3617\t3554\t4782\t2912\nSYN0431\tsynQO3\t599\t1666\t1732\t2303\t1614\t1313\t1312\t1273\t1889\t155\t191\t172\t167\t10031\t14172\t14477\t7479\nSYN0432\tsynQP4\t2919\t2221\t2683\t3196\t2302\t1897\t1950\t2186\t2841\t2119\t2447\t2033\t2183\t530\t567\t606\t398\nSYN0433\tsynQQ5\t1395\t3109\t2469\t5159\t3193\t1259\t1208\t1600\t1755\t9798\t14035\t8178\t18089\t2451\t3251\t3839\t1572\nSYN0434\tsynQR6\t2606\t14016\t15120\t16656\t12862\t2465\t4004\t3569\t4910\t14038\t9206\t9296\t10169\t11204\t11743\t9120\t5926\nSYN0435\tsynQS0\t1731\t6980\t3041\t5701\t3495\t846\t720\t781\t1233\t6076\t11180\t7858\t4354\t5008\t3853\t6189\t2892\nSYN0436\tsynQT1\t1068\t6345\t8740\t9543\t6365\t6063\t5407\t5526\t8254\t14218\t14117\t9883\t11006\t30024\t30252\t35323\t19047\nSYN0437\tsynQU2\t2598\t44984\t41939\t64091\t45408\t6068\t4774\t6552\t7461\t10753\t18398\t13741\t15312\t12045\t9272\t11742\t6442\nSYN0438\tsynQV3\t969\t7969\t8889\t11875\t7508\t3631\t4017\t4041\t5221\t21695\t35818\t22823\t25344\t6409\t8188\t8913\t6139\nSYN0439\tsynQW4\t1976\t1336\t1577\t1271\t1050\t144\t154\t143\t159\t1207\t1262\t862\t1312\t198\t196\t254\t159\nSYN0440\tsynQX5\t1355\t9537\t12478\t15026\t12209\t5752\t4738\t7101\t4725\t37755\t29971\t42817\t36635\t51462\t41427\t53991\t16806\nSYN0441\tsynQY6\t1330\t901\t1202\t2109\t1281\t850\t1123\t805\t1477\t158\t178\t145\t169\t226\t333\t308\t216\nSYN0442\tsynQZ0\t2579\t7664\t6679\t15111\t6713\t6960\t9149\t5068\t12086\t1278\t2845\t1216\t1154\t10428\t9130\t8395\t5773\nSYN0443\tsynRA1\t365\t1980\t1866\t2279\t1466\t5811\t4480\t5473\t10109\t2355\t6112\t2579\t1267\t3037\t3841\t2780\t2577\nSYN0444\tsynRB2\t2371\t8883\t10547\t15414\t9728\t1558\t1419\t829\t1376\t16289\t14361\t14878\t20605\t57520\t59802\t72424\t40981\nSYN0445\tsynRC3\t2015\t5957\t6179\t8266\t5085\t843\t1096\t954\t1371\t40961\t56156\t33908\t39530\t11633\t15201\t16281\t8233\nSYN0446\tsynRD4\t472\t3968\t5747\t5120\t4537\t3335\t3144\t2907\t6893\t44176\t28446\t20601\t23618\t2142\t2988\t3672\t1679\nSYN0447\tsynRE5\t472\t2857\t3149\t4443\t3459\t1542\t2799\t3192\t3303\t14543\t18507\t16479\t15477\t2824\t2978\t2595\t2232\nSYN0448\tsynRF6\t1839\t18954\t20600\t28089\t23579\t74974\t77163\t85400\t111003\t32589\t42388\t31350\t39803\t49658\t57075\t52502\t37113\nSYN0449\tsynRG0\t1793\t6833\t11620\t9527\t6342\t3312\t3406\t3610\t5522\t27835\t27340\t20595\t25224\t1686\t1881\t2526\t1504\nSYN0450\tsynRH1\t1770\t4891\t6003\t8176\t5124\t4488\t3809\t2954\t7663\t1194\t760\t657\t730\t526\t748\t824\t639\nSYN0451\tsynRI2\t1550\t17308\t22442\t25565\t18557\t14821\t15213\t13453\t32103\t50591\t58175\t40785\t52602\t3332\t4533\t6123\t2229\nSYN0452\tsynRJ3\t2819\t28748\t35235\t29782\t34934\t21784\t24667\t19883\t41489\t55768\t34315\t46584\t30249\t71211\t68757\t64073\t72498\nSYN0453\tsynRK4\t1153\t1224\t977\t1255\t1319\t3776\t5367\t7918\t9362\t1154\t822\t681\t769\t1508\t1851\t1623\t1025\nSYN0454\tsynRL5\t528\t3060\t3325\t2917\t2696\t1574\t1879\t2496\t4143\t1641\t2327\t2250\t1568\t1925\t3141\t2920\t1630\nSYN0455\tsynRM6\t1468\t658\t499\t688\t492\t608\t1236\t1199\t1737\t428\t503\t351\t415\t271\t495\t469\t297\nSYN0456\tsynRN0\t1052\t25620\t33368\t33804\t24116\t18920\t19770\t20707\t26720\t10971\t15198\t10170\t12065\t2872\t4495\t4784\t2787\nSYN0457\tsynRO1\t2935\t5568\t6453\t9055\t5554\t3650\t4961\t4529\t6462\t2962\t3423\t2028\t2276\t32755\t37816\t62162\t26124\nSYN0458\tsynRP2\t1386\t4920\t6459\t6556\t5426\t3179\t4683\t3730\t6985\t1391\t1811\t1385\t2133\t4864\t5255\t5668\t3104\nSYN0459\tsynRQ3\t2957\t3652\t4111\t4673\t2508\t2981\t3164\t2771\t5220\t2960\t4557\t3202\t3503\t3194\t3296\t2690\t2280\nSYN0460\tsynRR4\t928\t4519\t5843\t6099\t7247\t15557\t20556\t21919\t30319\t2668\t3988\t2837\t2730\t2491\t2278\t3498\t2483\nSYN0461\tsynRS5\t1854\t23301\t23098\t49862\t25793\t11190\t12188\t14355\t17607\t4221\t4515\t3682\t4906\t21614\t23617\t26370\t15631\nSYN0462\tsynRT6\t1731\t1574\t2298\t2838\t2790\t856\t998\t1360\t1467\t382\t783\t357\t497\t1719\t3518\t5742\t2657\nSYN0463\tsynRU0\t1289\t9729\t12849\t16676\t12174\t8693\t8876\t9421\t14014\t9668\t14667\t8296\t12413\t51038\t61543\t72681\t37023\nSYN0464\tsynRV1\t2210\t1860\t2430\t1932\t1965\t1954\t1629\t1473\t1656\t1011\t1576\t1111\t1126\t7498\t8109\t9840\t6418\nSYN0465\tsynRW2\t1042\t770\t544\t905\t718\t555\t529\t519\t1077\t105\t170\t84\t109\t2675\t2596\t2666\t2061\nSYN0466\tsynRX3\t2933\t37235\t48408\t51597\t43200\t29271\t33973\t23445\t43221\t3858\t6724\t6875\t6346\t133387\t110871\t126996\t109410\nSYN0467\tsynRY4\t1537\t1750\t2115\t2802\t1961\t9430\t10344\t11098\t20992\t12506\t14209\t10491\t7679\t1447\t1104\t1423\t581\nSYN0468\tsynRZ5\t773\t5749\t6211\t5862\t4305\t6930\t9184\t9452\t15250\t7166\t8008\t3998\t9226\t24242\t45006\t29854\t27319\nSYN0469\tsynSA6\t2774\t33979\t35584\t51186\t21247\t185371\t281882\t171673\t227812\t187503\t322394\t124782\t179430\t9179\t11959\t11506\t5150\nSYN0470\tsynSB0\t1230\t14813\t12287\t17036\t9182\t6535\t12295\t9656\t16467\t27057\t19577\t17205\t22577\t62104\t83734\t76608\t47762\nSYN0471\tsynSC1\t630\t7692\t17405\t6846\t874\t1220\t3262\t3357\t9869\t5051\t4875\t4465\t3354\t461\t4559\t9758\t301\nSYN0472\tsynSD2\t1717\t17119\t1563\t55999\t42096\t8834\t7539\t14893\t4217\t6482\t13004\t6273\t14712\t1407\t29127\t34361\t8998\nSYN0473\tsynSE3\t2067\t5931\t8633\t20695\t7225\t2892\t12359\t7559\t9475\t15532\t20207\t2979\t7861\t4716\t3803\t13344\t3715\nSYN0474\tsynSF4\t1693\t2405\t507\t1875\t3069\t1220\t155\t1362\t1477\t2145\t5430\t1519\t4094\t2964\t1015\t1548\t1521\nSYN0475\tsynSG5\t593\t11072\t1262\t14528\t2439\t1535\t1984\t4497\t15724\t768\t9544\t5087\t4490\t17133\t5212\t12192\t99\nSYN0476\tsynSH6\t1269\t1037\t1429\t9152\t1722\t513\t1131\t2484\t1841\t1430\t1338\t380\t1214\t574\t1389\t682\t2342\nSYN0477\tsynSI0\t351\t80\t92\t190\t387\t54\t18\t91\t113\t171\t248\t566\t61\t8\t184\t47\t52\nSYN0478\tsynSJ1\t1794\t12656\t2182\t4924\t3229\t2485\t7388\t5911\t8580\t5313\t5247\t3678\t8769\t2232\t4866\t7156\t3149\nSYN0479\tsynSK2\t599\t4493\t3535\t3842\t5448\t3762\t5616\t1669\t4337\t1538\t3515\t3481\t3853\t1787\t4506\t15337\t1555\nSYN0480\tsynSL3\t873\t1876\t661\t1369\t2798\t457\t7014\t2608\t4092\t2840\t6094\t2730\t413\t4278\t40\t2299\t3127\nSYN0481\tsynSM4\t932\t9354\t5769\t6260\t25081\t9068\t7622\t13433\t5787\t5997\t7212\t4660\t4017\t5111\t1150\t12799\t4849\nSYN0482\tsynSN5\t1024\t5374\t7597\t5329\t3794\t2106\t3444\t2320\t4838\t8102\t4127\t4216\t4798\t1077\t722\t4328\t2691\nSYN0483\tsynSO6\t2178\t1288\t1490\t2509\t2918\t1177\t1055\t1428\t1431\t3037\t1145\t2460\t575\t2045\t1301\t1368\t1361\nSYN0484\tsynSP0\t702\t1381\t6077\t11657\t2750\t2822\t3312\t3804\t2911\t269\t2111\t2003\t3763\t2142\t3772\t1861\t4\nSYN0485\tsynSQ1\t1777\t24934\t14212\t6927\t23343\t1640\t4639\t3417\t10197\t11367\t24409\t4919\t7146\t17769\t15865\t4495\t2628\nSYN0486\tsynSR2\t2739\t5004\t4200\t6789\t1829\t5062\t1717\t13679\t5598\t7948\t5576\t7300\t2196\t2095\t5066\t8420\t2734\nSYN0487\tsynSS3\t1605\t9059\t8399\t3162\t10461\t6076\t17396\t2801\t4090\t4575\t7830\t3525\t5469\t5168\t18278\t11943\t13682\nSYN0488\tsynST4\t2220\t2677\t1127\t3543\t1286\t78\t2102\t1801\t1416\t1684\t1774\t732\t1274\t1052\t659\t1838\t846\nSYN0489\tsynSU5\t586\t936\t1436\t3275\t2233\t2521\t1548\t1965\t2071\t1900\t1909\t1367\t1607\t1712\t1296\t1205\t980\nSYN0490\tsynSV6\t590\t1330\t8447\t7221\t5462\t5995\t1989\t7744\t1975\t666\t7578\t9802\t2268\t3540\t1255\t7707\t2146\nSYN0491\tsynSW0\t1679\t1170\t4393\t10852\t4255\t1438\t1593\t2194\t2638\t2365\t10038\t306\t8039\t9876\t7924\t1747\t5394\nSYN0492\tsynSX1\t2104\t17741\t32314\t67204\t20122\t5040\t7455\t7564\t42125\t5544\t5455\t4582\t8947\t3144\t5915\t2785\t15798\nSYN0493\tsynSY2\t1339\t758\t101\t173\t392\t344\t53\t1906\t102\t177\t435\t88\t242\t540\t254\t227\t19\nSYN0494\tsynSZ3\t619\t446\t993\t1051\t504\t536\t309\t843\t2515\t212\t1122\t569\t989\t861\t1413\t1647\t277\nSYN0495\tsynTA4\t2342\t16114\t10928\t4255\t7538\t17142\t8821\t9623\t20783\t6371\t9320\t3102\t9955\t22513\t8943\t22233\t8351\nSYN0496\tsynTB5\t2530\t529\t633\t1387\t1033\t196\t2189\t954\t732\t1939\t273\t441\t217\t374\t670\t382\t112\nSYN0497\tsynTC6\t359\t211\t198\t521\t1004\t81\t323\t145\t131\t219\t181\t247\t401\t614\t217\t106\t248\nSYN0498\tsynTD0\t1027\t2015\t3394\t2003\t3761\t596\t1222\t1473\t5497\t2367\t758\t941\t1919\t287\t2564\t5342\t3993\nSYN0499\tsynTE1\t2842\t12165\t16714\t7418\t9397\t14954\t4994\t8552\t15977\t6657\t6502\t10506\t6130\t2639\t5810\t5372\t3192\nSYN0500\tsynTF2\t1112\t493\t1640\t1211\t326\t2527\t2916\t168\t1102\t834\t2756\t2573\t1233\t2160\t1075\t1574\t1260\nSYN0501\tsynTG3\t363\t485\t1484\t966\t564\t1029\t33\t2680\t798\t382\t675\t1749\t238\t765\t520\t872\t152\nSYN0502\tsynTH4\t2771\t831\t1062\t1775\t2717\t839\t551\t1352\t1602\t2593\t594\t57\t2514\t268\t1027\t714\t845\nSYN0503\tsynTI5\t1340\t1852\t2601\t3571\t219\t534\t588\t1288\t1356\t695\t6540\t844\t687\t1407\t384\t980\t518\nSYN0504\tsynTJ6\t2177\t1863\t2989\t2741\t4334\t3379\t2468\t5495\t920\t1028\t1811\t1728\t6115\t2587\t2975\t3446\t2720\nSYN0505\tsynTK0\t2846\t22049\t27233\t28231\t52533\t5792\t13657\t4448\t24067\t1709\t11767\t11795\t7268\t16148\t12704\t35164\t39517\nSYN0506\tsynTL1\t1423\t2951\t1884\t9002\t2810\t664\t14239\t2137\t1264\t4666\t1843\t2443\t4067\t2841\t1173\t6093\t1315\nSYN0507\tsynTM2\t324\t302\t281\t2785\t1728\t1035\t1305\t675\t792\t1545\t861\t1170\t956\t1581\t2172\t4210\t752\nSYN0508\tsynTN3\t2073\t28701\t15524\t57116\t39473\t7228\t26732\t13042\t30787\t33677\t13969\t22143\t19103\t30671\t27716\t18021\t19313\nSYN0509\tsynTO4\t1586\t10022\t25300\t8256\t8518\t8529\t12949\t7515\t863\t3600\t2007\t5270\t5728\t1593\t18284\t11039\t15973\nSYN0510\tsynTP5\t2315\t9099\t6738\t13132\t4106\t5234\t4120\t5445\t16490\t1830\t3078\t2977\t1045\t12414\t1469\t7804\t3839\nSYN0511\tsynTQ6\t1765\t5593\t12518\t2743\t13396\t16345\t9848\t22402\t20760\t16625\t10419\t34720\t28022\t7943\t18218\t2999\t4364\nSYN0512\tsynTR0\t1118\t1783\t360\t1201\t281\t2044\t249\t3794\t811\t1115\t1279\t1118\t1020\t744\t781\t1191\t1589\nSYN0513\tsynTS1\t344\t984\t672\t450\t862\t854\t900\t1133\t1181\t520\t1449\t538\t340\t681\t1935\t1951\t462\nSYN0514\tsynTT2\t2284\t10654\t7976\t11912\t16857\t7060\t11654\t8568\t10202\t5824\t5253\t4729\t3260\t8550\t19426\t8581\t9109\nSYN0515\tsynTU3\t2633\t3180\t20\t1948\t7364\t2671\t566\t3089\t4983\t2150\t4028\t2896\t2681\t1766\t21584\t4069\t1244\nSYN0516\tsynTV4\t1054\t365\t1636\t3889\t6132\t887\t4998\t1013\t359\t2828\t2588\t5623\t5456\t967\t2537\t1785\t918\nSYN0517\tsynTW5\t1944\t2013\t944\t6473\t1214\t638\t1191\t4599\t900\t323\t2478\t1901\t1282\t560\t2660\t416\t1226\nSYN0518\tsynTX6\t1865\t12789\t5624\t7168\t21841\t2624\t2846\t1833\t2558\t8632\t2534\t727\t9765\t14533\t2017\t15679\t7353\nSYN0519\tsynTY0\t1915\t5960\t3892\t12192\t25512\t5929\t3657\t7801\t7784\t2707\t16993\t8896\t10274\t10623\t11800\t10675\t9194\nSYN0520\tsynTZ1\t871\t5462\t5096\t2187\t2056\t3211\t3215\t335\t2098\t1298\t2347\t1552\t4324\t6105\t4193\t6109\t2154\nSYN0521\tsynUA2\t2808\t1546\t1446\t3603\t4251\t3953\t853\t1066\t4126\t4460\t3464\t6178\t2949\t2632\t1211\t2399\t1256\nSYN0522\tsynUB3\t2982\t50859\t33953\t29639\t35554\t3157\t37878\t13123\t27700\t15480\t19493\t17834\t13376\t22764\t27565\t25350\t20299\nSYN0523\tsynUC4\t2934\t2053\t836\t3556\t854\t1371\t430\t1496\t1197\t976\t644\t988\t1484\t676\t1434\t643\t733\nSYN0524\tsynUD5\t1050\t9345\t15422\t13463\t22832\t6809\t11886\t17521\t18024\t12292\t11861\t6760\t14997\t7803\t14233\t9774\t5278\nSYN0525\tsynUE6\t2165\t1688\t877\t745\t892\t819\t709\t90\t736\t542\t867\t276\t736\t514\t654\t731\t697\nSYN0526\tsynUF0\t1357\t3325\t5460\t9217\t7112\t11068\t6301\t4699\t7082\t8869\t6895\t6433\t6133\t6767\t7031\t10720\t4787\nSYN0527\tsynUG1\t1563\t2444\t1066\t2461\t6174\t3295\t1727\t398\t552\t5472\t2765\t2819\t5598\t4607\t6249\t2781\t1940\nSYN0528\tsynUH2\t938\t1079\t3249\t7589\t4747\t1141\t3804\t2591\t4104\t2202\t410\t3943\t2029\t1826\t827\t2902\t2924\nSYN0529\tsynUI3\t2157\t6783\t7386\t12913\t3653\t8276\t9048\t4699\t24189\t10416\t12495\t9432\t10714\t1624\t4413\t9296\t3089\nSYN0530\tsynUJ4\t338\t61\t638\t245\t248\t158\t179\t104\t137\t45\t726\t114\t237\t160\t101\t178\t217\nSYN0531\tsynUK5\t1914\t1158\t2114\t2502\t3967\t1493\t1113\t1351\t3250\t6538\t1444\t2869\t600\t310\t1368\t2745\t1473\nSYN0532\tsynUL6\t875\t1634\t2694\t1030\t2620\t6001\t1984\t1447\t3175\t1378\t936\t431\t840\t533\t349\t1431\t1858\nSYN0533\tsynUM0\t1012\t817\t3434\t8472\t7326\t552\t920\t466\t4651\t1242\t4098\t764\t4725\t837\t3837\t2034\t2089\nSYN0534\tsynUN1\t544\t828\t3555\t6996\t682\t1511\t5183\t1252\t1652\t1716\t781\t3748\t5715\t4760\t1836\t2466\t1164\nSYN0535\tsynUO2\t2843\t33791\t7384\t5944\t11974\t7424\t13784\t11582\t10806\t21715\t23485\t17866\t16337\t5218\t7748\t24475\t6248\nSYN0536\tsynUP3\t1129\t2946\t3935\t3369\t4626\t2788\t5230\t7350\t8231\t2494\t6123\t636\t1721\t6007\t7116\t7294\t1271\nSYN0537\tsynUQ4\t1833\t8461\t1063\t2674\t7308\t2262\t5083\t1367\t2065\t8144\t9445\t2572\t2425\t161\t4331\t7994\t2486\nSYN0538\tsynUR5\t953\t8400\t10393\t12643\t13674\t6596\t4090\t26784\t16589\t18699\t27579\t5908\t10395\t4823\t13882\t8925\t12225\nSYN0539\tsynUS6\t2547\t14139\t13135\t18557\t7539\t7462\t10542\t12022\t12639\t6320\t13368\t23308\t9580\t8698\t6305\t11926\t6976\nSYN0540\tsynUT0\t814\t3375\t8648\t10642\t5433\t2526\t6372\t2777\t15507\t2607\t3487\t757\t9627\t7417\t8305\t4148\t2717\nSYN0541\tsynUU1\t1060\t11714\t7293\t6680\t12376\t7159\t4387\t1506\t943\t4098\t14356\t8308\t8082\t7836\t14200\t4544\t6892\nSYN0542\tsynUV2\t667\t941\t652\t284\t455\t221\t586\t703\t100\t911\t1117\t731\t278\t810\t217\t431\t302\nSYN0543\tsynUW3\t1160\t1706\t3375\t6347\t4775\t914\t3941\t4612\t2668\t4285\t3530\t1655\t3400\t4037\t4143\t4645\t1674\nSYN0544\tsynUX4\t1444\t515\t345\t833\t904\t263\t257\t220\t1469\t224\t856\t170\t353\t177\t1066\t632\t214\nSYN0545\tsynUY5\t539\t226\t665\t515\t2195\t919\t740\t164\t762\t1125\t2112\t741\t2109\t1433\t1181\t1933\t809\nSYN0546\tsynUZ6\t344\t55\t74\t94\t68\t39\t50\t50\t61\t34\t68\t38\t54\t60\t76\t97\t49\nSYN0547\tsynVA0\t823\t23\t29\t39\t21\t13\t22\t24\t21\t32\t27\t18\t38\t28\t32\t23\t12\nSYN0548\tsynVB1\t376\t13\t23\t36\t29\t18\t16\t18\t33\t16\t29\t13\t18\t19\t32\t32\t11\nSYN0549\tsynVC2\t1567\t126\t88\t157\t112\t73\t65\t101\t104\t79\t104\t90\t83\t71\t121\t143\t74\nSYN0550\tsynVD3\t1958\t380\t316\t532\t275\t193\t315\t296\t352\t350\t413\t298\t307\t279\t350\t391\t222\nSYN0551\tsynVE4\t337\t28\t17\t35\t24\t21\t47\t23\t34\t30\t23\t16\t19\t33\t35\t29\t16\nSYN0552\tsynVF5\t312\t55\t45\t77\t47\t32\t35\t26\t39\t29\t54\t38\t57\t38\t60\t62\t34\nSYN0553\tsynVG6\t2141\t91\t105\t155\t117\t57\t84\t64\t167\t82\t109\t112\t147\t101\t118\t122\t74\nSYN0554\tsynVH0\t686\t28\t29\t35\t36\t20\t32\t33\t22\t20\t30\t28\t31\t24\t32\t40\t16\nSYN0555\tsynVI1\t2961\t239\t224\t324\t181\t160\t214\t202\t292\t229\t224\t172\t194\t234\t230\t280\t177\nSYN0556\tsynVJ2\t1915\t517\t540\t645\t370\t332\t391\t612\t529\t394\t297\t213\t619\t398\t649\t645\t237\nSYN0557\tsynVK3\t1223\t364\t479\t537\t405\t226\t384\t349\t600\t384\t487\t342\t294\t432\t494\t543\t218\nSYN0558\tsynVL4\t1618\t93\t131\t139\t142\t85\t116\t77\t120\t81\t128\t101\t106\t90\t85\t148\t55\nSYN0559\tsynVM5\t2945\t460\t386\t476\t419\t313\t432\t337\t408\t416\t329\t334\t307\t201\t420\t499\t335\nSYN0560\tsynVN6\t2112\t152\t177\t212\t122\t64\t106\t78\t142\t108\t124\t99\t95\t144\t130\t117\t74\nSYN0561\tsynVO0\t2919\t324\t324\t506\t347\t237\t378\t249\t402\t246\t421\t237\t272\t325\t387\t399\t164\nSYN0562\tsynVP1\t1177\t24\t29\t52\t23\t21\t25\t26\t35\t22\t22\t29\t44\t34\t43\t43\t12\nSYN0563\tsynVQ2\t2753\t90\t113\t202\t119\t71\t119\t101\t135\t115\t123\t115\t104\t71\t123\t91\t53\nSYN0564\tsynVR3\t2092\t415\t364\t533\t283\t221\t254\t125\t295\t288\t429\t266\t294\t218\t361\t331\t268\nSYN0565\tsynVS4\t727\t143\t195\t166\t189\t62\t149\t139\t218\t129\t188\t140\t144\t231\t91\t242\t114\nSYN0566\tsynVT5\t2462\t175\t205\t177\t144\t100\t121\t112\t151\t146\t162\t160\t180\t134\t219\t223\t77\nSYN0567\tsynVU6\t1624\t170\t195\t214\t155\t126\t126\t135\t181\t124\t153\t108\t161\t154\t162\t191\t112\nSYN0568\tsynVV0\t2128\t224\t248\t400\t283\t190\t182\t218\t210\t187\t303\t159\t181\t227\t290\t265\t161\nSYN0569\tsynVW1\t2007\t35\t48\t70\t54\t43\t43\t41\t58\t40\t47\t31\t45\t55\t48\t51\t27\nSYN0570\tsynVX2\t2751\t142\t173\t156\t105\t110\t128\t84\t179\t120\t213\t102\t123\t197\t202\t214\t72\nSYN0571\tsynVY3\t2588\t203\t218\t301\t160\t91\t150\t161\t239\t174\t189\t149\t179\t173\t231\t251\t135\nSYN0572\tsynVZ4\t2006\t282\t395\t342\t282\t199\t298\t192\t420\t260\t382\t225\t304\t281\t261\t276\t191\nSYN0573\tsynWA5\t1911\t291\t422\t511\t317\t289\t195\t215\t631\t281\t438\t306\t382\t368\t359\t388\t274\nSYN0574\tsynWB6\t2336\t292\t327\t473\t293\t211\t197\t210\t348\t258\t303\t211\t303\t262\t291\t286\t247\nSYN0575\tsynWC0\t2200\t392\t449\t508\t294\t216\t337\t321\t666\t462\t558\t365\t312\t290\t564\t345\t267\nSYN0576\tsynWD1\t2485\t323\t320\t501\t381\t221\t235\t266\t390\t259\t424\t220\t359\t267\t290\t395\t205\nSYN0577\tsynWE2\t848\t137\t128\t217\t146\t114\t118\t146\t108\t117\t174\t96\t121\t101\t141\t120\t124\nSYN0578\tsynWF3\t1276\t122\t104\t123\t77\t70\t89\t98\t129\t87\t53\t60\t94\t96\t96\t63\t31\nSYN0579\tsynWG4\t493\t61\t42\t45\t37\t31\t25\t42\t47\t29\t49\t29\t40\t35\t39\t42\t27\nSYN0580\tsynWH5\t2400\t155\t321\t302\t178\t125\t173\t207\t223\t134\t224\t186\t162\t96\t142\t240\t132\nSYN0581\tsynWI6\t2832\t396\t308\t489\t405\t280\t255\t268\t452\t271\t475\t218\t333\t228\t342\t386\t276\nSYN0582\tsynWJ0\t1259\t76\t104\t214\t105\t58\t112\t74\t100\t100\t132\t92\t122\t132\t103\t134\t58\nSYN0583\tsynWK1\t1635\t87\t77\t147\t83\t59\t58\t68\t84\t40\t78\t47\t58\t65\t65\t72\t67\nSYN0584\tsynWL2\t1191\t51\t63\t39\t52\t37\t47\t28\t66\t37\t50\t55\t51\t27\t51\t49\t43\nSYN0585\tsynWM3\t1146\t318\t213\t358\t178\t131\t167\t208\t337\t190\t267\t230\t222\t230\t217\t268\t186\nSYN0586\tsynWN4\t408\t44\t43\t45\t38\t54\t15\t35\t46\t24\t29\t24\t41\t39\t42\t47\t22\nSYN0587\tsynWO5\t906\t78\t138\t223\t117\t96\t101\t147\t137\t123\t123\t185\t152\t69\t147\t114\t74\nSYN0588\tsynWP6\t426\t24\t41\t64\t32\t25\t17\t24\t34\t24\t29\t23\t22\t23\t38\t40\t19\nSYN0589\tsynWQ0\t2452\t110\t130\t110\t118\t68\t80\t90\t92\t73\t122\t67\t86\t113\t102\t79\t92\nSYN0590\tsynWR1\t2131\t138\t174\t187\t122\t104\t92\t81\t170\t120\t142\t91\t130\t97\t121\t199\t79\nSYN0591\tsynWS2\t1974\t135\t134\t184\t153\t124\t124\t145\t177\t109\t123\t128\t131\t121\t128\t182\t92\nSYN0592\tsynWT3\t2598\t218\t182\t410\t192\t167\t203\t118\t371\t250\t402\t217\t269\t279\t317\t383\t127\nSYN0593\tsynWU4\t2129\t154\t160\t183\t126\t98\t129\t128\t203\t133\t159\t81\t142\t166\t125\t184\t81\nSYN0594\tsynWV5\t2042\t92\t84\t93\t83\t74\t69\t53\t82\t55\t96\t44\t73\t61\t78\t65\t44\nSYN0595\tinsX-1\t644\t1304\t1440\t1954\t1329\t1026\t1112\t1071\t1620\t1129\t1508\t996\t1259\t1195\t1328\t1483\t869\nSYN0596\tinsX-2\t2565\t1304\t1440\t1954\t1329\t1026\t1112\t1071\t1620\t1129\t1508\t996\t1259\t1195\t1328\t1483\t869\nSYN0597\tinsX-3\t1356\t1304\t1440\t1954\t1329\t1026\t1112\t1071\t1620\t1129\t1508\t996\t1259\t1195\t1328\t1483\t869\nSYN0598\tinsX-4\t2003\t1304\t1440\t1954\t1329\t1026\t1112\t1071\t1620\t1129\t1508\t996\t1259\t1195\t1328\t1483\t869\nSYN0599\tinsX-5\t355\t1304\t1440\t1954\t1329\t1026\t1112\t1071\t1620\t1129\t1508\t996\t1259\t1195\t1328\t1483\t869\nSYN0600\tinsX-6\t2135\t1304\t1440\t1954\t1329\t1026\t1112\t1071\t1620\t1129\t1508\t996\t1259\t1195\t1328\t1483\t869\n","samples":"sample\tgroup\tcondition\ncontrol_1\tcontrol\tcontrol\ncontrol_2\tcontrol\tcontrol\ncontrol_3\tcontrol\tcontrol\ncontrol_4\tcontrol\tcontrol\ntreatA_1\ttreated\ttreatA\ntreatA_2\ttreated\ttreatA\ntreatA_3\ttreated\ttreatA\ntreatA_4\ttreated\ttreatA\ntreatB_1\ttreated\ttreatB\ntreatB_2\ttreated\ttreatB\ntreatB_3\ttreated\ttreatB\ntreatB_4\ttreated\ttreatB\ntreatC_1\ttreated\ttreatC\ntreatC_2\ttreated\ttreatC\ntreatC_3\ttreated\ttreatC\ntreatC_4\ttreated\ttreatC\n","de":[{"name":"treatA_vs_control.tsv","text":"GeneID\tlog2FoldChange\tpadj\nSYN0001\t-0.05\t0.837\nSYN0002\t-0.08\t0.774\nSYN0003\t-0.02\t0.977\nSYN0004\t0.01\t0.974\nSYN0005\t-0.04\t0.907\nSYN0006\t0.11\t0.838\nSYN0007\t-0.28\t0.469\nSYN0008\t-0.35\t0.00872\nSYN0009\t0.05\t0.838\nSYN0010\t-0.28\t0.363\nSYN0011\t-0.12\t0.803\nSYN0012\t-0.04\t0.845\nSYN0013\t0.02\t0.934\nSYN0014\t-0.07\t0.922\nSYN0015\t-0.21\t0.51\nSYN0016\t-0.22\t0.177\nSYN0017\t-0.34\t0.388\nSYN0018\t-0.14\t0.447\nSYN0019\t0.03\t0.922\nSYN0020\t-0.18\t0.508\nSYN0021\t-0.37\t0.42\nSYN0022\t-0.28\t0.347\nSYN0023\t-0.24\t0.692\nSYN0024\t0.53\t0.262\nSYN0025\t-0.14\t0.691\nSYN0026\t0.30\t0.292\nSYN0027\t-0.06\t0.838\nSYN0028\t-0.19\t0.606\nSYN0029\t0.01\t0.981\nSYN0030\t0.21\t0.803\nSYN0031\t-0.24\t0.771\nSYN0032\t-0.10\t0.838\nSYN0033\t-0.16\t0.0429\nSYN0034\t-0.35\t0.269\nSYN0035\t-0.26\t0.47\nSYN0036\t-0.04\t0.913\nSYN0037\t-0.02\t0.976\nSYN0038\t0.00\t0.994\nSYN0039\t-0.03\t0.943\nSYN0040\t-0.80\t0.144\nSYN0041\t-0.64\t0.234\nSYN0042\t0.18\t0.505\nSYN0043\t-0.21\t0.272\nSYN0044\t0.02\t0.978\nSYN0045\t-0.03\t0.947\nSYN0046\t-0.21\t0.436\nSYN0047\t0.07\t0.834\nSYN0048\t-0.17\t0.357\nSYN0049\t-0.30\t0.391\nSYN0050\t-0.19\t0.479\nSYN0051\t0.01\t0.988\nSYN0052\t0.10\t0.77\nSYN0053\t-0.06\t0.906\nSYN0054\t-0.68\t0.0698\nSYN0055\t-0.01\t0.922\nSYN0056\t0.01\t0.988\nSYN0057\t0.25\t0.448\nSYN0058\t-0.24\t0.492\nSYN0059\t-0.39\t0.104\nSYN0060\t-0.18\t0.698\nSYN0061\t-0.29\t0.266\nSYN0062\t-0.49\t0.391\nSYN0063\t-0.24\t0.444\nSYN0064\t-0.07\t0.735\nSYN0065\t-0.57\t0.00979\nSYN0066\t0.14\t0.563\nSYN0067\t-0.80\t0.00591\nSYN0068\t-0.01\t0.99\nSYN0069\t-0.03\t0.919\nSYN0070\t-0.45\t0.337\nSYN0071\t-0.12\t0.783\nSYN0072\t-0.45\t0.287\nSYN0073\t-0.03\t0.838\nSYN0074\t-0.03\t0.87\nSYN0075\t-0.06\t0.868\nSYN0076\t0.24\t0.197\nSYN0077\t-0.42\t0.122\nSYN0078\t0.18\t0.729\nSYN0079\t-0.15\t0.733\nSYN0080\t-0.16\t0.436\nSYN0081\t-0.17\t0.735\nSYN0082\t0.19\t0.569\nSYN0083\t-0.56\t0.124\nSYN0084\t-0.61\t0.133\nSYN0085\t-0.01\t0.988\nSYN0086\t-0.15\t0.783\nSYN0087\t-0.21\t0.0601\nSYN0088\t0.03\t0.971\nSYN0089\t-0.18\t0.42\nSYN0090\t-0.02\t0.976\nSYN0091\t-0.16\t0.569\nSYN0092\t0.07\t0.911\nSYN0093\t-0.20\t0.253\nSYN0094\t-0.22\t0.68\nSYN0095\t-0.31\t0.13\nSYN0096\t-0.04\t0.922\nSYN0097\t-0.22\t0.62\nSYN0098\t-0.11\t0.778\nSYN0099\t-0.02\t0.949\nSYN0100\t0.09\t0.838\nSYN0101\t-0.00\t0.995\nSYN0102\t-0.07\t0.892\nSYN0103\t-0.06\t0.847\nSYN0104\t-0.57\t0.00544\nSYN0105\t-0.51\t0.262\nSYN0106\t-0.32\t0.389\nSYN0107\t-0.03\t0.916\nSYN0108\t0.23\t0.696\nSYN0109\t-0.16\t0.243\nSYN0110\t-0.05\t0.913\nSYN0111\t-0.24\t0.463\nSYN0112\t-0.63\t0.0494\nSYN0113\t-0.37\t0.0885\nSYN0114\t-0.38\t0.382\nSYN0115\t-0.17\t0.746\nSYN0116\t0.09\t0.915\nSYN0117\t-0.02\t0.979\nSYN0118\t-0.20\t0.221\nSYN0119\t-0.23\t0.389\nSYN0120\t-0.62\t0.0644\nSYN0121\t-0.24\t0.234\nSYN0122\t-0.38\t0.652\nSYN0123\t-0.32\t0.0367\nSYN0124\t-0.05\t0.845\nSYN0125\t-0.50\t0.0416\nSYN0126\t-0.22\t0.436\nSYN0127\t0.15\t0.805\nSYN0128\t-0.51\t0.313\nSYN0129\t-0.13\t0.661\nSYN0130\t-0.06\t0.916\nSYN0131\t-0.46\t0.197\nSYN0132\t-0.19\t0.447\nSYN0133\t0.27\t0.143\nSYN0134\t-0.56\t0.0301\nSYN0135\t-0.05\t0.919\nSYN0136\t0.12\t0.828\nSYN0137\t-0.22\t0.353\nSYN0138\t-0.23\t0.26\nSYN0139\t0.19\t0.73\nSYN0140\t-0.02\t0.923\nSYN0141\t-0.25\t0.0658\nSYN0142\t-0.13\t0.698\nSYN0143\t-0.18\t0.577\nSYN0144\t-0.27\t0.0535\nSYN0145\t0.01\t0.988\nSYN0146\t-0.22\t0.602\nSYN0147\t-0.28\t0.3\nSYN0148\t-0.06\t0.847\nSYN0149\t-0.24\t0.338\nSYN0150\t-0.39\t0.449\nSYN0151\t-0.44\t0.391\nSYN0152\t0.11\t0.533\nSYN0153\t0.07\t0.834\nSYN0154\t-0.56\t0.262\nSYN0155\t-0.01\t0.979\nSYN0156\t-0.22\t0.272\nSYN0157\t-0.21\t0.613\nSYN0158\t-0.30\t0.521\nSYN0159\t-0.14\t0.796\nSYN0160\t-0.07\t0.823\nSYN0161\t-0.33\t0.166\nSYN0162\t-0.20\t0.42\nSYN0163\t-0.12\t0.422\nSYN0164\t-0.11\t0.541\nSYN0165\t-0.44\t0.42\nSYN0166\t-0.17\t0.606\nSYN0167\t-0.19\t0.448\nSYN0168\t-0.24\t0.132\nSYN0169\t0.10\t0.774\nSYN0170\t-0.07\t0.834\nSYN0171\t0.16\t0.769\nSYN0172\t-0.17\t0.331\nSYN0173\t-0.10\t0.77\nSYN0174\t-0.03\t0.956\nSYN0175\t-0.07\t0.919\nSYN0176\t0.05\t0.919\nSYN0177\t-0.31\t0.248\nSYN0178\t0.37\t0.268\nSYN0179\t0.15\t0.476\nSYN0180\t-0.28\t0.253\nSYN0181\t-0.36\t0.436\nSYN0182\t0.21\t0.281\nSYN0183\t0.09\t0.864\nSYN0184\t-0.08\t0.834\nSYN0185\t-0.24\t0.436\nSYN0186\t-0.18\t0.733\nSYN0187\t-0.21\t0.358\nSYN0188\t0.00\t0.99\nSYN0189\t-0.61\t0.268\nSYN0190\t-0.19\t0.391\nSYN0191\t-0.14\t0.804\nSYN0192\t-0.77\t0.159\nSYN0193\t-0.21\t0.253\nSYN0194\t-0.20\t0.696\nSYN0195\t-0.06\t0.838\nSYN0196\t-0.23\t0.391\nSYN0197\t-0.07\t0.868\nSYN0198\t-0.50\t0.0433\nSYN0199\t-0.22\t0.667\nSYN0200\t-0.48\t0.221\nSYN0201\t-0.20\t0.655\nSYN0202\t-0.12\t0.58\nSYN0203\t-0.29\t0.0873\nSYN0204\t-0.20\t0.0417\nSYN0205\t-0.76\t0.0187\nSYN0206\t-0.35\t0.0698\nSYN0207\t-0.10\t0.897\nSYN0208\t-0.09\t0.774\nSYN0209\t-0.20\t0.436\nSYN0210\t0.33\t0.486\nSYN0211\t-0.13\t0.508\nSYN0212\t-0.35\t0.219\nSYN0213\t-0.07\t0.774\nSYN0214\t-0.17\t0.774\nSYN0215\t-0.49\t0.0494\nSYN0216\t-0.04\t0.733\nSYN0217\t-0.33\t0.391\nSYN0218\t-0.13\t0.447\nSYN0219\t-0.09\t0.444\nSYN0220\t-0.63\t0.0733\nSYN0221\t0.07\t0.838\nSYN0222\t-0.08\t0.771\nSYN0223\t-0.67\t0.132\nSYN0224\t-0.26\t0.25\nSYN0225\t-0.32\t0.156\nSYN0226\t0.03\t0.922\nSYN0227\t-0.33\t0.234\nSYN0228\t-0.18\t0.337\nSYN0229\t-0.23\t0.357\nSYN0230\t-0.43\t0.436\nSYN0231\t0.03\t0.976\nSYN0232\t-0.36\t0.136\nSYN0233\t-0.28\t0.131\nSYN0234\t-0.27\t0.166\nSYN0235\t-0.15\t0.644\nSYN0236\t-0.51\t0.138\nSYN0237\t-0.01\t0.987\nSYN0238\t-0.28\t0.332\nSYN0239\t-0.29\t0.172\nSYN0240\t0.04\t0.916\nSYN0241\t0.11\t0.847\nSYN0242\t-0.23\t0.635\nSYN0243\t-0.15\t0.686\nSYN0244\t-0.10\t0.683\nSYN0245\t0.06\t0.762\nSYN0246\t-0.36\t0.0494\nSYN0247\t-0.41\t0.0647\nSYN0248\t0.04\t0.947\nSYN0249\t-0.48\t0.00634\nSYN0250\t-0.04\t0.922\nSYN0251\t-0.23\t0.582\nSYN0252\t-0.07\t0.914\nSYN0253\t0.12\t0.577\nSYN0254\t-0.02\t0.922\nSYN0255\t-0.29\t0.344\nSYN0256\t-0.36\t0.555\nSYN0257\t0.42\t0.423\nSYN0258\t-0.37\t0.44\nSYN0259\t0.07\t0.779\nSYN0260\t-0.29\t0.347\nSYN0261\t-0.04\t0.922\nSYN0262\t-0.43\t0.331\nSYN0263\t-0.39\t0.141\nSYN0264\t-0.49\t0.378\nSYN0265\t-0.12\t0.715\nSYN0266\t-0.26\t0.449\nSYN0267\t-0.01\t0.988\nSYN0268\t-0.06\t0.798\nSYN0269\t-0.45\t0.0733\nSYN0270\t0.00\t0.995\nSYN0271\t0.18\t0.602\nSYN0272\t-0.08\t0.732\nSYN0273\t-0.46\t0.436\nSYN0274\t-0.03\t0.848\nSYN0275\t-0.30\t0.445\nSYN0276\t0.20\t0.57\nSYN0277\t0.31\t0.305\nSYN0278\t-0.27\t0.317\nSYN0279\t0.03\t0.916\nSYN0280\t-0.56\t0.00874\nSYN0281\t-0.44\t0.0776\nSYN0282\t-0.53\t0.3\nSYN0283\t-0.15\t0.449\nSYN0284\t-0.07\t0.82\nSYN0285\t-0.33\t0.391\nSYN0286\t-0.13\t0.751\nSYN0287\t0.12\t0.838\nSYN0288\t-0.35\t0.436\nSYN0289\t-0.07\t0.874\nSYN0290\t-0.15\t0.436\nSYN0291\t-0.00\t0.995\nSYN0292\t0.08\t0.621\nSYN0293\t-0.09\t0.868\nSYN0294\t-0.23\t0.436\nSYN0295\t-0.11\t0.564\nSYN0296\t-0.08\t0.838\nSYN0297\t-0.18\t0.221\nSYN0298\t0.13\t0.651\nSYN0299\t0.41\t0.013\nSYN0300\t-0.24\t0.391\nSYN0301\t-0.54\t0.0658\nSYN0302\t-0.34\t0.216\nSYN0303\t0.11\t0.635\nSYN0304\t-0.13\t0.729\nSYN0305\t-0.10\t0.86\nSYN0306\t-0.28\t0.431\nSYN0307\t-0.65\t0.0731\nSYN0308\t-0.01\t0.978\nSYN0309\t-0.33\t0.0756\nSYN0310\t-0.17\t0.196\nSYN0311\t-0.44\t0.0494\nSYN0312\t-0.31\t0.3\nSYN0313\t-0.31\t0.337\nSYN0314\t-0.25\t0.337\nSYN0315\t-0.15\t0.77\nSYN0316\t-0.44\t0.305\nSYN0317\t-0.19\t0.211\nSYN0318\t-0.31\t0.39\nSYN0319\t-0.01\t0.988\nSYN0320\t-0.45\t0.276\nSYN0321\t-0.09\t0.847\nSYN0322\t-2.71\t0.000238\nSYN0323\t-0.11\t0.73\nSYN0324\t-0.26\t0.493\nSYN0325\t-0.10\t0.77\nSYN0326\t-0.10\t0.778\nSYN0327\t-0.25\t0.735\nSYN0328\t-1.53\t0.00331\nSYN0329\t-0.11\t0.736\nSYN0330\t-0.11\t0.779\nSYN0331\t0.04\t0.872\nSYN0332\t-0.21\t0.391\nSYN0333\t-0.13\t0.42\nSYN0334\t-1.13\t0.012\nSYN0335\t-2.60\t0.000238\nSYN0336\t-1.32\t0.0123\nSYN0337\t0.12\t0.77\nSYN0338\t0.33\t0.375\nSYN0339\t-2.27\t0.00147\nSYN0340\t-1.81\t0.000238\nSYN0341\t-2.12\t4.68e-05\nSYN0342\t2.46\t0.000148\nSYN0343\t2.34\t0.00338\nSYN0344\t-0.05\t0.868\nSYN0345\t1.82\t0.000959\nSYN0346\t-0.10\t0.834\nSYN0347\t0.55\t0.166\nSYN0348\t0.74\t0.13\nSYN0349\t2.04\t0.000333\nSYN0350\t0.29\t0.449\nSYN0351\t-1.72\t0.00171\nSYN0352\t1.90\t0.000238\nSYN0353\t-2.22\t0.00614\nSYN0354\t-0.25\t0.14\nSYN0355\t1.89\t0.00371\nSYN0356\t-2.44\t0.000148\nSYN0357\t2.85\t0.00106\nSYN0358\t-0.33\t0.502\nSYN0359\t-2.66\t0.00119\nSYN0360\t1.63\t0.000614\nSYN0361\t2.31\t0.000238\nSYN0362\t0.05\t0.919\nSYN0363\t-2.88\t4.48e-05\nSYN0364\t-0.12\t0.779\nSYN0365\t1.68\t0.000399\nSYN0366\t1.62\t0.000951\nSYN0367\t-0.12\t0.696\nSYN0368\t-1.68\t9e-06\nSYN0369\t1.46\t0.0601\nSYN0370\t0.85\t0.00237\nSYN0371\t-0.13\t0.919\nSYN0372\t-3.13\t0.000924\nSYN0373\t-1.84\t0.000148\nSYN0374\t-2.12\t0.00245\nSYN0375\t0.77\t0.00064\nSYN0376\t-0.03\t0.92\nSYN0377\t-0.14\t0.391\nSYN0378\t-2.84\t0.000238\nSYN0379\t2.51\t0.000238\nSYN0380\t-2.31\t0.00106\nSYN0381\t-0.14\t0.278\nSYN0382\t-0.43\t0.0613\nSYN0383\t-0.07\t0.762\nSYN0384\t-0.24\t0.337\nSYN0385\t-1.94\t0.000205\nSYN0386\t0.87\t0.0187\nSYN0387\t-2.58\t0.00178\nSYN0388\t-1.38\t0.000205\nSYN0389\t-0.16\t0.712\nSYN0390\t0.06\t0.847\nSYN0391\t-2.18\t0.000238\nSYN0392\t-0.33\t0.436\nSYN0393\t-0.03\t0.953\nSYN0394\t2.42\t0.00564\nSYN0395\t2.64\t0.00119\nSYN0396\t-0.18\t0.602\nSYN0397\t1.48\t0.00874\nSYN0398\t1.29\t0.00106\nSYN0399\t-1.06\t0.0126\nSYN0400\t-0.42\t0.357\nSYN0401\t-1.49\t0.000614\nSYN0402\t-0.23\t0.651\nSYN0403\t-2.06\t0.00243\nSYN0404\t2.19\t0.00196\nSYN0405\t0.01\t0.99\nSYN0406\t-2.37\t0.00147\nSYN0407\t-0.36\t0.111\nSYN0408\t-1.90\t0.000614\nSYN0409\t0.18\t0.733\nSYN0410\t0.72\t0.0429\nSYN0411\t-0.35\t0.403\nSYN0412\t-0.05\t0.729\nSYN0413\t-0.22\t0.621\nSYN0414\t-1.74\t0.000311\nSYN0415\t-1.90\t0.0612\nSYN0416\t2.89\t0.000959\nSYN0417\t1.62\t0.00344\nSYN0418\t0.74\t0.0756\nSYN0419\t0.09\t0.868\nSYN0420\t-1.05\t0.0509\nSYN0421\t-0.33\t0.133\nSYN0422\t-0.26\t0.135\nSYN0423\t-1.02\t0.0698\nSYN0424\t-0.03\t0.947\nSYN0425\t-1.89\t0.00171\nSYN0426\t-1.68\t0.00196\nSYN0427\t-0.26\t0.465\nSYN0428\t1.73\t0.000568\nSYN0429\t-0.15\t0.872\nSYN0430\t-0.30\t0.266\nSYN0431\t-0.16\t0.177\nSYN0432\t-0.05\t0.779\nSYN0433\t-1.03\t0.00911\nSYN0434\t-1.82\t0.000564\nSYN0435\t-2.18\t0.0168\nSYN0436\t-0.11\t0.698\nSYN0437\t-2.79\t0.00147\nSYN0438\t-0.90\t0.000238\nSYN0439\t-2.88\t0.000595\nSYN0440\t-0.96\t0.126\nSYN0441\t-0.15\t0.691\nSYN0442\t0.08\t0.886\nSYN0443\t1.90\t0.00222\nSYN0444\t-2.92\t0.00614\nSYN0445\t-2.39\t6.73e-05\nSYN0446\t-0.15\t0.769\nSYN0447\t-0.21\t0.621\nSYN0448\t2.12\t6.73e-05\nSYN0449\t-0.92\t0.0698\nSYN0450\t-0.23\t0.602\nSYN0451\t-0.04\t0.921\nSYN0452\t-0.13\t0.778\nSYN0453\t2.57\t0.00147\nSYN0454\t-0.16\t0.769\nSYN0455\t1.13\t0.0429\nSYN0456\t-0.25\t0.262\nSYN0457\t-0.26\t0.0679\nSYN0458\t-0.20\t0.444\nSYN0459\t0.10\t0.804\nSYN0460\t2.06\t0.00291\nSYN0461\t-0.89\t0.0367\nSYN0462\t-0.83\t0.0535\nSYN0463\t-0.14\t0.432\nSYN0464\t-0.10\t0.86\nSYN0465\t0.00\t0.99\nSYN0466\t-0.31\t0.221\nSYN0467\t2.71\t0.000967\nSYN0468\t1.02\t0.0112\nSYN0469\t2.84\t0.000605\nSYN0470\t-0.10\t0.838\nSYN0471\t-0.46\t0.845\nSYN0472\t-0.79\t0.778\nSYN0473\t-0.21\t0.847\nSYN0474\t-0.85\t0.683\nSYN0475\t-0.11\t0.974\nSYN0476\t-0.60\t0.717\nSYN0477\t-1.15\t0.381\nSYN0478\t0.46\t0.762\nSYN0479\t-0.09\t0.922\nSYN0480\t0.90\t0.637\nSYN0481\t0.02\t0.99\nSYN0482\t-0.65\t0.221\nSYN0483\t-0.43\t0.444\nSYN0484\t-0.16\t0.919\nSYN0485\t-1.75\t0.175\nSYN0486\t0.52\t0.762\nSYN0487\t-0.08\t0.976\nSYN0488\t-1.05\t0.664\nSYN0489\t0.36\t0.655\nSYN0490\t-0.13\t0.951\nSYN0491\t-0.85\t0.469\nSYN0492\t-1.32\t0.283\nSYN0493\t0.07\t0.988\nSYN0494\t0.33\t0.811\nSYN0495\t0.79\t0.47\nSYN0496\t0.02\t0.99\nSYN0497\t-1.15\t0.371\nSYN0498\t-0.59\t0.652\nSYN0499\t0.07\t0.962\nSYN0500\t0.71\t0.774\nSYN0501\t-0.37\t0.919\nSYN0502\t-0.33\t0.762\nSYN0503\t-0.51\t0.809\nSYN0504\t0.03\t0.99\nSYN0505\t-1.49\t0.149\nSYN0506\t-0.43\t0.86\nSYN0507\t0.39\t0.843\nSYN0508\t-0.74\t0.436\nSYN0509\t-0.97\t0.695\nSYN0510\t-0.01\t0.995\nSYN0511\t1.40\t0.327\nSYN0512\t0.90\t0.717\nSYN0513\t0.68\t0.386\nSYN0514\t-0.12\t0.847\nSYN0515\t1.26\t0.778\nSYN0516\t-0.60\t0.837\nSYN0517\t-0.37\t0.846\nSYN0518\t-1.89\t0.126\nSYN0519\t-0.43\t0.774\nSYN0520\t-0.84\t0.663\nSYN0521\t-0.11\t0.947\nSYN0522\t-1.16\t0.44\nSYN0523\t-0.39\t0.778\nSYN0524\t-0.01\t0.99\nSYN0525\t-0.96\t0.556\nSYN0526\t0.43\t0.597\nSYN0527\t-1.05\t0.582\nSYN0528\t-0.18\t0.916\nSYN0529\t0.65\t0.449\nSYN0530\t-0.45\t0.779\nSYN0531\t-0.25\t0.804\nSYN0532\t0.74\t0.563\nSYN0533\t-1.63\t0.357\nSYN0534\t0.24\t0.916\nSYN0535\t0.07\t0.976\nSYN0536\t0.76\t0.237\nSYN0537\t-0.42\t0.838\nSYN0538\t0.10\t0.947\nSYN0539\t-0.09\t0.868\nSYN0540\t-0.13\t0.921\nSYN0541\t-1.64\t0.347\nSYN0542\t-0.57\t0.774\nSYN0543\t-0.31\t0.834\nSYN0544\t-0.46\t0.733\nSYN0545\t-0.06\t0.983\nSYN0546\t-0.31\t0.0777\nSYN0547\t-0.23\t0.469\nSYN0548\t-0.03\t0.956\nSYN0549\t-0.29\t0.413\nSYN0550\t-0.18\t0.582\nSYN0551\t0.35\t0.436\nSYN0552\t-0.49\t0.045\nSYN0553\t-0.24\t0.582\nSYN0554\t-0.07\t0.906\nSYN0555\t0.03\t0.919\nSYN0556\t0.02\t0.976\nSYN0557\t-0.08\t0.847\nSYN0558\t-0.15\t0.667\nSYN0559\t-0.04\t0.906\nSYN0560\t-0.59\t0.0535\nSYN0561\t-0.07\t0.799\nSYN0562\t-0.01\t0.976\nSYN0563\t-0.08\t0.838\nSYN0564\t-0.66\t0.177\nSYN0565\t-0.21\t0.762\nSYN0566\t-0.34\t0.283\nSYN0567\t-0.18\t0.262\nSYN0568\t-0.30\t0.32\nSYN0569\t0.05\t0.877\nSYN0570\t-0.04\t0.922\nSYN0571\t-0.31\t0.391\nSYN0572\t-0.10\t0.821\nSYN0573\t-0.15\t0.834\nSYN0574\t-0.34\t0.0909\nSYN0575\t-0.00\t0.995\nSYN0576\t-0.28\t0.125\nSYN0577\t-0.15\t0.762\nSYN0578\t0.03\t0.926\nSYN0579\t-0.16\t0.769\nSYN0580\t-0.16\t0.77\nSYN0581\t-0.18\t0.469\nSYN0582\t-0.27\t0.582\nSYN0583\t-0.31\t0.177\nSYN0584\t-0.06\t0.92\nSYN0585\t-0.18\t0.736\nSYN0586\t-0.10\t0.919\nSYN0587\t0.05\t0.926\nSYN0588\t-0.37\t0.359\nSYN0589\t-0.31\t0.357\nSYN0590\t-0.31\t0.309\nSYN0591\t0.09\t0.607\nSYN0592\t-0.08\t0.916\nSYN0593\t-0.01\t0.976\nSYN0594\t-0.16\t0.624\nSYN0595\t-0.14\t0.0494\nSYN0596\t-0.14\t0.0494\nSYN0597\t-0.14\t0.0494\nSYN0598\t-0.14\t0.0494\nSYN0599\t-0.14\t0.0494\nSYN0600\t-0.14\t0.0494\n"},{"name":"treatB_vs_control.tsv","text":"GeneID\tlog2FoldChange\tpadj\nSYN0001\t-0.01\t0.943\nSYN0002\t-0.22\t0.471\nSYN0003\t-0.01\t0.985\nSYN0004\t-0.07\t0.56\nSYN0005\t-0.07\t0.614\nSYN0006\t-0.10\t0.852\nSYN0007\t-0.43\t0.428\nSYN0008\t-0.47\t0.00278\nSYN0009\t-0.15\t0.518\nSYN0010\t-0.26\t0.347\nSYN0011\t-0.47\t0.144\nSYN0012\t-0.14\t0.604\nSYN0013\t-0.03\t0.884\nSYN0014\t-0.41\t0.482\nSYN0015\t-0.01\t0.973\nSYN0016\t-0.34\t0.00103\nSYN0017\t-0.24\t0.404\nSYN0018\t-0.14\t0.146\nSYN0019\t-0.14\t0.642\nSYN0020\t-0.24\t0.301\nSYN0021\t-0.32\t0.355\nSYN0022\t-0.42\t0.197\nSYN0023\t-0.15\t0.744\nSYN0024\t0.02\t0.971\nSYN0025\t-0.13\t0.625\nSYN0026\t0.07\t0.741\nSYN0027\t0.02\t0.909\nSYN0028\t-0.32\t0.105\nSYN0029\t-0.15\t0.405\nSYN0030\t0.05\t0.937\nSYN0031\t0.17\t0.761\nSYN0032\t0.02\t0.964\nSYN0033\t-0.23\t0.362\nSYN0034\t-0.42\t0.0839\nSYN0035\t-0.32\t0.332\nSYN0036\t-0.41\t0.341\nSYN0037\t-0.19\t0.435\nSYN0038\t-0.23\t0.505\nSYN0039\t-0.15\t0.529\nSYN0040\t-0.26\t0.486\nSYN0041\t-0.17\t0.69\nSYN0042\t-0.17\t0.518\nSYN0043\t-0.33\t0.0716\nSYN0044\t-0.37\t0.176\nSYN0045\t0.10\t0.806\nSYN0046\t-0.10\t0.513\nSYN0047\t-0.12\t0.392\nSYN0048\t-0.23\t0.143\nSYN0049\t-0.54\t0.174\nSYN0050\t-0.37\t0.166\nSYN0051\t-0.21\t0.617\nSYN0052\t0.02\t0.925\nSYN0053\t-0.15\t0.658\nSYN0054\t-0.53\t0.384\nSYN0055\t-0.04\t0.837\nSYN0056\t0.09\t0.772\nSYN0057\t0.25\t0.252\nSYN0058\t-0.08\t0.714\nSYN0059\t-0.55\t0.0338\nSYN0060\t-0.23\t0.518\nSYN0061\t-0.15\t0.486\nSYN0062\t-0.60\t0.253\nSYN0063\t-0.20\t0.392\nSYN0064\t-0.09\t0.371\nSYN0065\t-0.82\t0.00196\nSYN0066\t0.07\t0.665\nSYN0067\t-0.50\t0.0481\nSYN0068\t-0.15\t0.712\nSYN0069\t-0.06\t0.778\nSYN0070\t-0.42\t0.186\nSYN0071\t0.01\t0.959\nSYN0072\t-0.15\t0.712\nSYN0073\t-0.19\t0.311\nSYN0074\t-0.22\t0.0532\nSYN0075\t-0.08\t0.766\nSYN0076\t0.31\t0.0494\nSYN0077\t-0.41\t0.287\nSYN0078\t0.05\t0.908\nSYN0079\t-0.36\t0.336\nSYN0080\t-0.10\t0.55\nSYN0081\t-0.05\t0.892\nSYN0082\t0.48\t0.232\nSYN0083\t-0.57\t0.0874\nSYN0084\t-0.39\t0.334\nSYN0085\t-0.30\t0.379\nSYN0086\t-0.31\t0.429\nSYN0087\t-0.43\t0.00367\nSYN0088\t-0.34\t0.451\nSYN0089\t-0.08\t0.482\nSYN0090\t-0.15\t0.562\nSYN0091\t-0.14\t0.486\nSYN0092\t-0.01\t0.981\nSYN0093\t-0.24\t0.143\nSYN0094\t-0.29\t0.471\nSYN0095\t-0.28\t0.234\nSYN0096\t-0.41\t0.355\nSYN0097\t-0.01\t0.972\nSYN0098\t-0.06\t0.867\nSYN0099\t-0.18\t0.0856\nSYN0100\t-0.04\t0.893\nSYN0101\t-0.09\t0.708\nSYN0102\t-0.08\t0.852\nSYN0103\t-0.23\t0.306\nSYN0104\t-0.42\t0.013\nSYN0105\t-0.62\t0.0856\nSYN0106\t-0.17\t0.459\nSYN0107\t-0.08\t0.744\nSYN0108\t-0.03\t0.943\nSYN0109\t-0.13\t0.277\nSYN0110\t-0.13\t0.449\nSYN0111\t-0.28\t0.357\nSYN0112\t-0.51\t0.117\nSYN0113\t-0.19\t0.482\nSYN0114\t-0.46\t0.107\nSYN0115\t-0.45\t0.358\nSYN0116\t0.20\t0.69\nSYN0117\t-0.32\t0.561\nSYN0118\t-0.22\t0.175\nSYN0119\t-0.13\t0.614\nSYN0120\t-0.68\t0.0269\nSYN0121\t-0.27\t0.154\nSYN0122\t-0.29\t0.525\nSYN0123\t-0.27\t0.044\nSYN0124\t-0.09\t0.548\nSYN0125\t-0.44\t0.00908\nSYN0126\t-0.10\t0.623\nSYN0127\t-0.24\t0.518\nSYN0128\t-0.67\t0.163\nSYN0129\t-0.36\t0.189\nSYN0130\t-0.18\t0.486\nSYN0131\t-0.38\t0.252\nSYN0132\t-0.36\t0.206\nSYN0133\t0.19\t0.483\nSYN0134\t-0.62\t0.0391\nSYN0135\t0.02\t0.949\nSYN0136\t0.20\t0.459\nSYN0137\t0.02\t0.964\nSYN0138\t-0.36\t0.0841\nSYN0139\t-0.20\t0.56\nSYN0140\t-0.30\t0.175\nSYN0141\t-0.28\t0.044\nSYN0142\t-0.16\t0.204\nSYN0143\t-0.26\t0.355\nSYN0144\t-0.54\t0.154\nSYN0145\t-0.19\t0.518\nSYN0146\t-0.23\t0.197\nSYN0147\t-0.33\t0.183\nSYN0148\t-0.19\t0.284\nSYN0149\t-0.34\t0.0943\nSYN0150\t-0.15\t0.761\nSYN0151\t-0.23\t0.596\nSYN0152\t0.09\t0.581\nSYN0153\t0.07\t0.806\nSYN0154\t-0.25\t0.284\nSYN0155\t-0.12\t0.643\nSYN0156\t-0.22\t0.349\nSYN0157\t-0.26\t0.404\nSYN0158\t-0.43\t0.414\nSYN0159\t-0.20\t0.643\nSYN0160\t0.15\t0.425\nSYN0161\t-0.48\t0.0612\nSYN0162\t-0.04\t0.837\nSYN0163\t-0.23\t0.113\nSYN0164\t-0.21\t0.00154\nSYN0165\t-0.57\t0.237\nSYN0166\t-0.27\t0.347\nSYN0167\t-0.20\t0.315\nSYN0168\t-0.36\t0.186\nSYN0169\t0.06\t0.837\nSYN0170\t-0.28\t0.237\nSYN0171\t0.24\t0.404\nSYN0172\t-0.19\t0.0965\nSYN0173\t-0.12\t0.6\nSYN0174\t-0.05\t0.823\nSYN0175\t-0.14\t0.747\nSYN0176\t-0.08\t0.83\nSYN0177\t-0.33\t0.256\nSYN0178\t0.40\t0.405\nSYN0179\t0.05\t0.865\nSYN0180\t-0.41\t0.0338\nSYN0181\t-0.20\t0.625\nSYN0182\t0.00\t0.99\nSYN0183\t-0.16\t0.533\nSYN0184\t-0.29\t0.0524\nSYN0185\t-0.63\t0.087\nSYN0186\t-0.33\t0.371\nSYN0187\t-0.11\t0.486\nSYN0188\t-0.02\t0.959\nSYN0189\t-0.50\t0.166\nSYN0190\t-0.41\t0.144\nSYN0191\t-0.14\t0.705\nSYN0192\t-0.72\t0.019\nSYN0193\t-0.30\t0.0532\nSYN0194\t-0.27\t0.362\nSYN0195\t-0.22\t0.472\nSYN0196\t-0.05\t0.892\nSYN0197\t-0.15\t0.617\nSYN0198\t-0.44\t0.0565\nSYN0199\t-0.27\t0.486\nSYN0200\t-0.15\t0.69\nSYN0201\t0.13\t0.712\nSYN0202\t-0.20\t0.475\nSYN0203\t-0.39\t0.0494\nSYN0204\t-0.23\t0.204\nSYN0205\t-0.69\t0.0166\nSYN0206\t-0.39\t0.121\nSYN0207\t-0.18\t0.69\nSYN0208\t-0.21\t0.362\nSYN0209\t-0.44\t0.324\nSYN0210\t0.17\t0.669\nSYN0211\t-0.12\t0.505\nSYN0212\t-0.29\t0.143\nSYN0213\t-0.36\t0.121\nSYN0214\t-0.42\t0.404\nSYN0215\t-0.35\t0.058\nSYN0216\t-0.22\t0.189\nSYN0217\t-0.53\t0.0127\nSYN0218\t-0.21\t0.192\nSYN0219\t-0.10\t0.617\nSYN0220\t-0.51\t0.166\nSYN0221\t0.01\t0.971\nSYN0222\t-0.09\t0.483\nSYN0223\t0.17\t0.405\nSYN0224\t-0.22\t0.305\nSYN0225\t-0.46\t0.0825\nSYN0226\t0.01\t0.943\nSYN0227\t0.03\t0.887\nSYN0228\t-0.25\t0.272\nSYN0229\t-0.32\t0.486\nSYN0230\t-0.01\t0.981\nSYN0231\t-0.16\t0.752\nSYN0232\t-0.32\t0.124\nSYN0233\t-0.43\t0.00823\nSYN0234\t-0.43\t0.00146\nSYN0235\t-0.43\t0.339\nSYN0236\t-0.66\t0.0607\nSYN0237\t-0.05\t0.852\nSYN0238\t-0.35\t0.208\nSYN0239\t-0.28\t0.175\nSYN0240\t-0.05\t0.837\nSYN0241\t0.08\t0.852\nSYN0242\t-0.57\t0.181\nSYN0243\t0.02\t0.961\nSYN0244\t-0.33\t0.0978\nSYN0245\t-0.12\t0.0532\nSYN0246\t-0.55\t0.0478\nSYN0247\t0.08\t0.76\nSYN0248\t-0.37\t0.352\nSYN0249\t-0.34\t0.0522\nSYN0250\t-0.07\t0.863\nSYN0251\t-0.40\t0.186\nSYN0252\t-0.07\t0.877\nSYN0253\t-0.08\t0.669\nSYN0254\t-0.21\t0.276\nSYN0255\t-0.84\t0.146\nSYN0256\t-0.07\t0.892\nSYN0257\t0.15\t0.772\nSYN0258\t-0.48\t0.48\nSYN0259\t0.03\t0.936\nSYN0260\t-0.46\t0.252\nSYN0261\t0.01\t0.985\nSYN0262\t-0.30\t0.45\nSYN0263\t-0.58\t0.00367\nSYN0264\t-0.29\t0.451\nSYN0265\t-0.25\t0.459\nSYN0266\t-0.42\t0.376\nSYN0267\t-0.23\t0.524\nSYN0268\t-0.18\t0.541\nSYN0269\t0.22\t0.547\nSYN0270\t0.07\t0.756\nSYN0271\t-0.14\t0.307\nSYN0272\t-0.18\t0.244\nSYN0273\t-0.48\t0.263\nSYN0274\t0.04\t0.645\nSYN0275\t-0.57\t0.277\nSYN0276\t0.14\t0.731\nSYN0277\t-0.04\t0.899\nSYN0278\t-0.41\t0.124\nSYN0279\t-0.24\t0.154\nSYN0280\t-0.71\t0.00749\nSYN0281\t-0.27\t0.541\nSYN0282\t-0.34\t0.237\nSYN0283\t-0.15\t0.429\nSYN0284\t-0.26\t0.272\nSYN0285\t-0.35\t0.384\nSYN0286\t-0.31\t0.318\nSYN0287\t-0.40\t0.276\nSYN0288\t-0.57\t0.26\nSYN0289\t-0.14\t0.481\nSYN0290\t-0.35\t0.0494\nSYN0291\t-0.11\t0.712\nSYN0292\t-0.08\t0.645\nSYN0293\t0.27\t0.15\nSYN0294\t-0.26\t0.384\nSYN0295\t-0.31\t0.174\nSYN0296\t-0.18\t0.477\nSYN0297\t-0.63\t0.047\nSYN0298\t-0.04\t0.905\nSYN0299\t0.37\t0.0663\nSYN0300\t-0.29\t0.272\nSYN0301\t-0.44\t0.0477\nSYN0302\t-0.40\t0.178\nSYN0303\t0.06\t0.698\nSYN0304\t-0.29\t0.255\nSYN0305\t0.14\t0.638\nSYN0306\t-0.14\t0.336\nSYN0307\t-0.47\t0.0438\nSYN0308\t0.02\t0.863\nSYN0309\t-0.49\t0.169\nSYN0310\t-0.10\t0.405\nSYN0311\t-0.54\t0.0279\nSYN0312\t-0.34\t0.204\nSYN0313\t-0.33\t0.167\nSYN0314\t-0.48\t0.0586\nSYN0315\t-0.36\t0.357\nSYN0316\t-0.26\t0.442\nSYN0317\t-0.41\t0.321\nSYN0318\t-0.34\t0.252\nSYN0319\t-0.09\t0.852\nSYN0320\t-0.68\t0.0227\nSYN0321\t-0.59\t0.0391\nSYN0322\t-2.25\t0.000521\nSYN0323\t-0.97\t0.00631\nSYN0324\t-0.47\t0.107\nSYN0325\t1.36\t0.000324\nSYN0326\t2.09\t0.000638\nSYN0327\t-0.25\t0.494\nSYN0328\t-1.56\t0.00287\nSYN0329\t-2.35\t0.00192\nSYN0330\t-1.06\t0.0129\nSYN0331\t-0.17\t0.625\nSYN0332\t-0.18\t0.397\nSYN0333\t-0.30\t0.121\nSYN0334\t2.38\t0.000223\nSYN0335\t0.95\t0.0131\nSYN0336\t0.61\t0.0965\nSYN0337\t-2.50\t0.00148\nSYN0338\t1.85\t0.0129\nSYN0339\t-0.13\t0.675\nSYN0340\t2.29\t0.000156\nSYN0341\t0.78\t0.000459\nSYN0342\t1.70\t0.00338\nSYN0343\t0.89\t0.103\nSYN0344\t-0.23\t0.272\nSYN0345\t-0.19\t0.318\nSYN0346\t0.48\t0.253\nSYN0347\t0.63\t0.0901\nSYN0348\t-0.02\t0.972\nSYN0349\t1.38\t0.00237\nSYN0350\t-1.14\t0.0113\nSYN0351\t-2.02\t0.000296\nSYN0352\t-0.28\t0.175\nSYN0353\t1.86\t0.00834\nSYN0354\t-0.19\t0.144\nSYN0355\t1.62\t0.00338\nSYN0356\t-1.59\t0.00126\nSYN0357\t-1.28\t0.00992\nSYN0358\t-0.16\t0.679\nSYN0359\t0.84\t0.0932\nSYN0360\t-1.00\t0.00408\nSYN0361\t-0.88\t0.000942\nSYN0362\t-0.15\t0.703\nSYN0363\t1.84\t0.000178\nSYN0364\t-0.39\t0.107\nSYN0365\t-0.14\t0.56\nSYN0366\t-2.31\t0.000153\nSYN0367\t-2.94\t4.35e-06\nSYN0368\t0.67\t0.00408\nSYN0369\t-0.26\t0.53\nSYN0370\t-0.30\t0.236\nSYN0371\t-0.38\t0.632\nSYN0372\t-1.56\t0.000495\nSYN0373\t1.04\t0.00112\nSYN0374\t-0.08\t0.837\nSYN0375\t0.41\t0.047\nSYN0376\t-0.06\t0.846\nSYN0377\t-1.77\t0.000357\nSYN0378\t2.22\t4.01e-05\nSYN0379\t2.12\t0.000951\nSYN0380\t0.00\t0.999\nSYN0381\t0.74\t0.000223\nSYN0382\t2.18\t0.000223\nSYN0383\t-3.51\t0.00126\nSYN0384\t1.13\t0.00495\nSYN0385\t-0.11\t0.556\nSYN0386\t-0.31\t0.257\nSYN0387\t-1.95\t0.00338\nSYN0388\t-0.37\t0.0901\nSYN0389\t2.10\t0.000651\nSYN0390\t-0.14\t0.728\nSYN0391\t-0.07\t0.774\nSYN0392\t-0.24\t0.486\nSYN0393\t2.23\t0.00184\nSYN0394\t-0.22\t0.643\nSYN0395\t0.82\t0.0164\nSYN0396\t-0.11\t0.744\nSYN0397\t-0.40\t0.221\nSYN0398\t-0.04\t0.898\nSYN0399\t-0.73\t0.0126\nSYN0400\t2.45\t0.00126\nSYN0401\t-0.13\t0.53\nSYN0402\t-0.29\t0.452\nSYN0403\t2.13\t0.00846\nSYN0404\t-1.24\t0.0129\nSYN0405\t-0.02\t0.949\nSYN0406\t1.55\t0.00722\nSYN0407\t1.02\t0.00638\nSYN0408\t-0.08\t0.829\nSYN0409\t-0.16\t0.69\nSYN0410\t-1.30\t0.000651\nSYN0411\t2.45\t0.00154\nSYN0412\t-0.24\t0.0978\nSYN0413\t-1.71\t0.0128\nSYN0414\t-0.16\t0.295\nSYN0415\t-2.42\t0.018\nSYN0416\t0.23\t0.596\nSYN0417\t1.04\t0.021\nSYN0418\t1.64\t0.00587\nSYN0419\t-0.02\t0.939\nSYN0420\t-1.61\t0.009\nSYN0421\t-1.38\t0.000665\nSYN0422\t0.81\t0.00372\nSYN0423\t-0.46\t0.136\nSYN0424\t-1.29\t0.0036\nSYN0425\t-0.19\t0.617\nSYN0426\t2.46\t0.000459\nSYN0427\t-0.35\t0.0901\nSYN0428\t-0.47\t0.237\nSYN0429\t0.04\t0.959\nSYN0430\t-2.56\t0.00023\nSYN0431\t-3.25\t0.000651\nSYN0432\t-0.12\t0.318\nSYN0433\t1.94\t0.00367\nSYN0434\t-0.37\t0.347\nSYN0435\t0.72\t0.254\nSYN0436\t0.78\t0.01\nSYN0437\t-1.65\t0.00287\nSYN0438\t1.65\t0.00042\nSYN0439\t-0.07\t0.84\nSYN0440\t1.69\t0.0143\nSYN0441\t-2.86\t0.00148\nSYN0442\t-2.38\t0.00237\nSYN0443\t0.59\t0.438\nSYN0444\t0.70\t0.0845\nSYN0445\t2.85\t8.73e-06\nSYN0446\t2.65\t0.0036\nSYN0447\t2.35\t0.000223\nSYN0448\t0.79\t0.00192\nSYN0449\t1.70\t0.00797\nSYN0450\t-2.75\t0.00495\nSYN0451\t1.38\t0.000459\nSYN0452\t0.45\t0.42\nSYN0453\t-0.39\t0.318\nSYN0454\t-0.53\t0.166\nSYN0455\t-0.34\t0.15\nSYN0456\t-1.16\t0.00727\nSYN0457\t-1.21\t0.00338\nSYN0458\t-1.70\t0.000954\nSYN0459\t0.05\t0.852\nSYN0460\t-0.85\t0.047\nSYN0461\t-2.63\t0.000828\nSYN0462\t-2.15\t0.00132\nSYN0463\t-0.09\t0.617\nSYN0464\t-0.67\t0.0737\nSYN0465\t-2.51\t0.000266\nSYN0466\t-2.84\t0.0029\nSYN0467\t2.47\t0.00454\nSYN0468\t0.42\t0.311\nSYN0469\t2.61\t0.000951\nSYN0470\t0.82\t0.0529\nSYN0471\t-0.17\t0.925\nSYN0472\t-0.65\t0.744\nSYN0473\t0.09\t0.939\nSYN0474\t0.95\t0.404\nSYN0475\t-0.28\t0.887\nSYN0476\t-1.07\t0.362\nSYN0477\t0.46\t0.744\nSYN0478\t0.37\t0.718\nSYN0479\t-0.44\t0.476\nSYN0480\t0.62\t0.69\nSYN0481\t-0.74\t0.469\nSYN0482\t0.04\t0.96\nSYN0483\t-0.27\t0.827\nSYN0484\t-1.38\t0.404\nSYN0485\t-0.53\t0.625\nSYN0486\t0.47\t0.619\nSYN0487\t-0.36\t0.69\nSYN0488\t-0.47\t0.477\nSYN0489\t0.03\t0.961\nSYN0490\t-0.39\t0.837\nSYN0491\t-0.39\t0.852\nSYN0492\t-2.21\t0.013\nSYN0493\t-0.31\t0.827\nSYN0494\t-0.09\t0.936\nSYN0495\t-0.30\t0.763\nSYN0496\t-0.69\t0.614\nSYN0497\t-0.50\t0.619\nSYN0498\t-0.89\t0.336\nSYN0499\t-0.48\t0.494\nSYN0500\t1.23\t0.253\nSYN0501\t-0.35\t0.778\nSYN0502\t-0.93\t0.667\nSYN0503\t-0.02\t0.99\nSYN0504\t-0.33\t0.746\nSYN0505\t-2.14\t0.124\nSYN0506\t-0.07\t0.946\nSYN0507\t0.57\t0.682\nSYN0508\t-0.48\t0.541\nSYN0509\t-1.48\t0.166\nSYN0510\t-1.78\t0.0494\nSYN0511\t1.61\t0.241\nSYN0512\t0.83\t0.459\nSYN0513\t-0.11\t0.902\nSYN0514\t-1.19\t0.0538\nSYN0515\t1.56\t0.619\nSYN0516\t1.10\t0.483\nSYN0517\t-0.62\t0.63\nSYN0518\t-1.43\t0.392\nSYN0519\t-0.09\t0.958\nSYN0520\t-0.54\t0.552\nSYN0521\t0.87\t0.291\nSYN0522\t-1.06\t0.0805\nSYN0523\t-0.51\t0.546\nSYN0524\t-0.29\t0.625\nSYN0525\t-0.73\t0.318\nSYN0526\t0.36\t0.459\nSYN0527\t0.75\t0.475\nSYN0528\t-0.92\t0.553\nSYN0529\t0.73\t0.218\nSYN0530\t-0.23\t0.897\nSYN0531\t-0.04\t0.983\nSYN0532\t-1.05\t0.247\nSYN0533\t-0.70\t0.627\nSYN0534\t0.36\t0.837\nSYN0535\t0.87\t0.458\nSYN0536\t-0.75\t0.476\nSYN0537\t0.47\t0.746\nSYN0538\t0.38\t0.604\nSYN0539\t-0.01\t0.992\nSYN0540\t-1.06\t0.417\nSYN0541\t-0.10\t0.902\nSYN0542\t0.45\t0.661\nSYN0543\t-0.15\t0.837\nSYN0544\t-0.76\t0.354\nSYN0545\t1.21\t0.362\nSYN0546\t-0.46\t0.102\nSYN0547\t0.12\t0.712\nSYN0548\t-0.22\t0.541\nSYN0549\t-0.29\t0.237\nSYN0550\t0.01\t0.983\nSYN0551\t-0.10\t0.766\nSYN0552\t-0.21\t0.477\nSYN0553\t0.05\t0.897\nSYN0554\t-0.11\t0.658\nSYN0555\t-0.11\t0.59\nSYN0556\t-0.41\t0.475\nSYN0557\t-0.14\t0.523\nSYN0558\t-0.16\t0.543\nSYN0559\t-0.22\t0.48\nSYN0560\t-0.49\t0.044\nSYN0561\t-0.25\t0.174\nSYN0562\t0.01\t0.985\nSYN0563\t-0.02\t0.943\nSYN0564\t-0.20\t0.382\nSYN0565\t-0.10\t0.73\nSYN0566\t0.00\t0.995\nSYN0567\t-0.31\t0.0885\nSYN0568\t-0.37\t0.112\nSYN0569\t-0.19\t0.404\nSYN0570\t0.02\t0.949\nSYN0571\t-0.21\t0.281\nSYN0572\t-0.06\t0.829\nSYN0573\t-0.01\t0.972\nSYN0574\t-0.24\t0.0938\nSYN0575\t0.15\t0.627\nSYN0576\t-0.18\t0.401\nSYN0577\t-0.19\t0.225\nSYN0578\t-0.41\t0.376\nSYN0579\t-0.21\t0.523\nSYN0580\t-0.28\t0.494\nSYN0581\t-0.23\t0.386\nSYN0582\t0.04\t0.924\nSYN0583\t-0.65\t0.028\nSYN0584\t0.02\t0.971\nSYN0585\t-0.07\t0.837\nSYN0586\t-0.38\t0.204\nSYN0587\t0.25\t0.619\nSYN0588\t-0.44\t0.206\nSYN0589\t-0.34\t0.247\nSYN0590\t-0.24\t0.208\nSYN0591\t-0.18\t0.435\nSYN0592\t0.33\t0.289\nSYN0593\t-0.19\t0.435\nSYN0594\t-0.32\t0.234\nSYN0595\t-0.19\t0.00495\nSYN0596\t-0.19\t0.00495\nSYN0597\t-0.19\t0.00495\nSYN0598\t-0.19\t0.00495\nSYN0599\t-0.19\t0.00495\nSYN0600\t-0.19\t0.00495\n"},{"name":"treatC_vs_control.tsv","text":"GeneID\tlog2FoldChange\tpadj\nSYN0001\t0.05\t0.755\nSYN0002\t-0.20\t0.438\nSYN0003\t-0.05\t0.85\nSYN0004\t0.02\t0.856\nSYN0005\t-0.14\t0.576\nSYN0006\t0.00\t0.988\nSYN0007\t-0.45\t0.229\nSYN0008\t-0.47\t0.0204\nSYN0009\t-0.04\t0.79\nSYN0010\t-0.44\t0.134\nSYN0011\t-0.04\t0.864\nSYN0012\t-0.26\t0.307\nSYN0013\t-0.05\t0.64\nSYN0014\t-0.48\t0.299\nSYN0015\t-0.12\t0.654\nSYN0016\t-0.41\t0.108\nSYN0017\t-0.34\t0.248\nSYN0018\t-0.21\t0.116\nSYN0019\t-0.56\t0.0365\nSYN0020\t-0.35\t0.0928\nSYN0021\t-0.31\t0.437\nSYN0022\t-0.29\t0.256\nSYN0023\t-0.32\t0.567\nSYN0024\t0.13\t0.705\nSYN0025\t-0.15\t0.552\nSYN0026\t0.16\t0.417\nSYN0027\t0.13\t0.405\nSYN0028\t-0.10\t0.697\nSYN0029\t-0.10\t0.597\nSYN0030\t-0.13\t0.799\nSYN0031\t-0.39\t0.384\nSYN0032\t-0.30\t0.612\nSYN0033\t-0.10\t0.702\nSYN0034\t-0.32\t0.189\nSYN0035\t-0.23\t0.433\nSYN0036\t-0.51\t0.183\nSYN0037\t-0.34\t0.134\nSYN0038\t-0.23\t0.472\nSYN0039\t-0.09\t0.702\nSYN0040\t-0.50\t0.238\nSYN0041\t-0.31\t0.452\nSYN0042\t-0.14\t0.51\nSYN0043\t-0.30\t0.113\nSYN0044\t-0.06\t0.83\nSYN0045\t-0.06\t0.83\nSYN0046\t-0.32\t0.0841\nSYN0047\t-0.24\t0.257\nSYN0048\t-0.29\t0.0788\nSYN0049\t-0.52\t0.149\nSYN0050\t-0.38\t0.202\nSYN0051\t-0.01\t0.982\nSYN0052\t-0.02\t0.79\nSYN0053\t-0.14\t0.482\nSYN0054\t-0.50\t0.168\nSYN0055\t-0.04\t0.712\nSYN0056\t0.07\t0.828\nSYN0057\t-0.23\t0.239\nSYN0058\t-0.55\t0.0373\nSYN0059\t-0.38\t0.217\nSYN0060\t-0.36\t0.471\nSYN0061\t-0.09\t0.664\nSYN0062\t-0.55\t0.252\nSYN0063\t-0.19\t0.428\nSYN0064\t-0.14\t0.387\nSYN0065\t-0.68\t0.00244\nSYN0066\t0.21\t0.189\nSYN0067\t-0.26\t0.171\nSYN0068\t-0.06\t0.832\nSYN0069\t0.04\t0.856\nSYN0070\t-0.47\t0.189\nSYN0071\t-0.21\t0.471\nSYN0072\t-0.24\t0.576\nSYN0073\t-0.21\t0.0988\nSYN0074\t-0.22\t0.0928\nSYN0075\t-0.08\t0.726\nSYN0076\t-0.17\t0.664\nSYN0077\t-0.50\t0.0414\nSYN0078\t0.09\t0.784\nSYN0079\t-0.15\t0.403\nSYN0080\t-0.17\t0.32\nSYN0081\t-0.16\t0.615\nSYN0082\t0.13\t0.751\nSYN0083\t-0.63\t0.0207\nSYN0084\t-0.34\t0.345\nSYN0085\t-0.12\t0.383\nSYN0086\t-0.11\t0.768\nSYN0087\t-0.38\t0.0112\nSYN0088\t-0.38\t0.312\nSYN0089\t-0.00\t0.97\nSYN0090\t-0.01\t0.969\nSYN0091\t-0.05\t0.753\nSYN0092\t-0.00\t0.993\nSYN0093\t-0.17\t0.292\nSYN0094\t-0.42\t0.161\nSYN0095\t-0.25\t0.18\nSYN0096\t-0.25\t0.705\nSYN0097\t-0.08\t0.783\nSYN0098\t-0.19\t0.457\nSYN0099\t-0.18\t0.21\nSYN0100\t-0.14\t0.671\nSYN0101\t-0.09\t0.579\nSYN0102\t0.08\t0.761\nSYN0103\t0.06\t0.805\nSYN0104\t-0.36\t0.0365\nSYN0105\t-0.62\t0.083\nSYN0106\t-0.38\t0.22\nSYN0107\t-0.10\t0.705\nSYN0108\t-0.11\t0.713\nSYN0109\t-0.36\t0.0204\nSYN0110\t-0.29\t0.192\nSYN0111\t-0.47\t0.143\nSYN0112\t-0.51\t0.0329\nSYN0113\t-0.34\t0.134\nSYN0114\t-0.44\t0.12\nSYN0115\t-0.17\t0.259\nSYN0116\t-0.02\t0.969\nSYN0117\t-0.36\t0.482\nSYN0118\t-0.17\t0.137\nSYN0119\t-0.22\t0.244\nSYN0120\t-0.35\t0.0862\nSYN0121\t-0.31\t0.105\nSYN0122\t0.03\t0.936\nSYN0123\t-0.52\t0.0207\nSYN0124\t-0.15\t0.336\nSYN0125\t-0.55\t0.00108\nSYN0126\t-0.30\t0.173\nSYN0127\t-0.38\t0.417\nSYN0128\t-0.29\t0.433\nSYN0129\t-0.36\t0.106\nSYN0130\t-0.25\t0.27\nSYN0131\t-0.19\t0.519\nSYN0132\t-0.30\t0.212\nSYN0133\t0.29\t0.27\nSYN0134\t-0.63\t0.0669\nSYN0135\t-0.26\t0.439\nSYN0136\t0.08\t0.705\nSYN0137\t-0.18\t0.284\nSYN0138\t-0.33\t0.0942\nSYN0139\t-0.33\t0.27\nSYN0140\t-0.15\t0.445\nSYN0141\t-0.43\t0.00458\nSYN0142\t-0.26\t0.335\nSYN0143\t-0.22\t0.388\nSYN0144\t-0.35\t0.108\nSYN0145\t-0.03\t0.905\nSYN0146\t-0.27\t0.252\nSYN0147\t-0.40\t0.137\nSYN0148\t-0.25\t0.298\nSYN0149\t-0.49\t0.037\nSYN0150\t-0.32\t0.398\nSYN0151\t-0.44\t0.293\nSYN0152\t0.01\t0.973\nSYN0153\t0.06\t0.705\nSYN0154\t-0.13\t0.591\nSYN0155\t-0.67\t0.134\nSYN0156\t-0.21\t0.33\nSYN0157\t-0.24\t0.417\nSYN0158\t-0.71\t0.0743\nSYN0159\t0.03\t0.928\nSYN0160\t0.01\t0.942\nSYN0161\t-0.36\t0.176\nSYN0162\t-0.24\t0.215\nSYN0163\t-0.46\t0.014\nSYN0164\t-0.19\t0.103\nSYN0165\t-0.75\t0.137\nSYN0166\t0.07\t0.71\nSYN0167\t-0.25\t0.4\nSYN0168\t-0.28\t0.0901\nSYN0169\t0.10\t0.63\nSYN0170\t-0.19\t0.174\nSYN0171\t0.12\t0.624\nSYN0172\t-0.24\t0.0678\nSYN0173\t-0.30\t0.189\nSYN0174\t-0.11\t0.675\nSYN0175\t-0.14\t0.762\nSYN0176\t-0.17\t0.482\nSYN0177\t-0.68\t0.11\nSYN0178\t0.55\t0.0959\nSYN0179\t-0.13\t0.557\nSYN0180\t-0.36\t0.0986\nSYN0181\t-0.37\t0.333\nSYN0182\t0.15\t0.392\nSYN0183\t-0.20\t0.507\nSYN0184\t-0.30\t0.298\nSYN0185\t-0.82\t0.0365\nSYN0186\t-0.36\t0.399\nSYN0187\t-0.03\t0.866\nSYN0188\t-0.45\t0.0189\nSYN0189\t-0.48\t0.193\nSYN0190\t-0.35\t0.168\nSYN0191\t-0.25\t0.347\nSYN0192\t-0.88\t0.0753\nSYN0193\t-0.39\t0.0411\nSYN0194\t-0.60\t0.0823\nSYN0195\t-0.36\t0.0827\nSYN0196\t-0.26\t0.252\nSYN0197\t-0.41\t0.207\nSYN0198\t-0.37\t0.0568\nSYN0199\t-0.49\t0.223\nSYN0200\t-0.11\t0.487\nSYN0201\t-0.23\t0.487\nSYN0202\t-0.11\t0.702\nSYN0203\t-0.30\t0.0632\nSYN0204\t-0.16\t0.244\nSYN0205\t-0.73\t0.0138\nSYN0206\t-0.31\t0.101\nSYN0207\t-0.19\t0.665\nSYN0208\t-0.29\t0.248\nSYN0209\t-0.30\t0.113\nSYN0210\t0.17\t0.705\nSYN0211\t-0.14\t0.402\nSYN0212\t-0.45\t0.00367\nSYN0213\t-0.32\t0.143\nSYN0214\t-0.63\t0.0673\nSYN0215\t-0.57\t0.0106\nSYN0216\t-0.08\t0.407\nSYN0217\t-0.37\t0.141\nSYN0218\t-0.19\t0.212\nSYN0219\t-0.12\t0.252\nSYN0220\t-0.44\t0.168\nSYN0221\t-0.16\t0.613\nSYN0222\t-0.26\t0.346\nSYN0223\t-0.39\t0.298\nSYN0224\t-0.23\t0.192\nSYN0225\t-0.52\t0.025\nSYN0226\t-0.17\t0.342\nSYN0227\t-0.29\t0.437\nSYN0228\t-0.22\t0.0819\nSYN0229\t-0.53\t0.134\nSYN0230\t-0.48\t0.312\nSYN0231\t-0.11\t0.77\nSYN0232\t-0.45\t0.0553\nSYN0233\t-0.36\t0.0191\nSYN0234\t-0.37\t0.00148\nSYN0235\t-0.41\t0.159\nSYN0236\t-0.49\t0.124\nSYN0237\t-0.11\t0.596\nSYN0238\t-0.63\t0.0483\nSYN0239\t-0.33\t0.0862\nSYN0240\t-0.13\t0.573\nSYN0241\t-0.26\t0.509\nSYN0242\t-0.54\t0.256\nSYN0243\t-0.15\t0.472\nSYN0244\t-0.28\t0.124\nSYN0245\t-0.10\t0.252\nSYN0246\t-0.38\t0.288\nSYN0247\t-0.40\t0.125\nSYN0248\t-0.12\t0.705\nSYN0249\t-0.40\t0.0343\nSYN0250\t-0.13\t0.697\nSYN0251\t-0.65\t0.0653\nSYN0252\t-0.38\t0.346\nSYN0253\t-0.06\t0.731\nSYN0254\t-0.20\t0.283\nSYN0255\t-0.62\t0.168\nSYN0256\t-0.36\t0.448\nSYN0257\t0.36\t0.378\nSYN0258\t-0.44\t0.291\nSYN0259\t-0.14\t0.559\nSYN0260\t-0.78\t0.0329\nSYN0261\t-0.10\t0.751\nSYN0262\t-0.27\t0.562\nSYN0263\t-0.45\t0.0126\nSYN0264\t-0.37\t0.417\nSYN0265\t-0.13\t0.57\nSYN0266\t-0.13\t0.71\nSYN0267\t-0.05\t0.847\nSYN0268\t-0.20\t0.175\nSYN0269\t-0.33\t0.439\nSYN0270\t-0.40\t0.104\nSYN0271\t-0.11\t0.81\nSYN0272\t-0.11\t0.439\nSYN0273\t-0.11\t0.71\nSYN0274\t-0.04\t0.805\nSYN0275\t-0.43\t0.125\nSYN0276\t0.01\t0.973\nSYN0277\t0.02\t0.935\nSYN0278\t-0.47\t0.181\nSYN0279\t-0.15\t0.18\nSYN0280\t-0.56\t0.0753\nSYN0281\t-0.36\t0.0969\nSYN0282\t-1.06\t0.0339\nSYN0283\t-0.24\t0.202\nSYN0284\t-0.23\t0.252\nSYN0285\t0.06\t0.832\nSYN0286\t-0.14\t0.684\nSYN0287\t-0.20\t0.552\nSYN0288\t-0.11\t0.81\nSYN0289\t-0.02\t0.887\nSYN0290\t-0.05\t0.751\nSYN0291\t0.03\t0.941\nSYN0292\t-0.10\t0.671\nSYN0293\t0.12\t0.664\nSYN0294\t-0.18\t0.445\nSYN0295\t-0.17\t0.271\nSYN0296\t-0.30\t0.256\nSYN0297\t-0.45\t0.0817\nSYN0298\t-0.08\t0.739\nSYN0299\t0.24\t0.214\nSYN0300\t-0.34\t0.199\nSYN0301\t-0.19\t0.342\nSYN0302\t-0.36\t0.124\nSYN0303\t-0.05\t0.808\nSYN0304\t-0.43\t0.117\nSYN0305\t0.04\t0.909\nSYN0306\t0.00\t0.992\nSYN0307\t-0.57\t0.00164\nSYN0308\t-0.08\t0.671\nSYN0309\t-0.25\t0.289\nSYN0310\t-0.19\t0.252\nSYN0311\t-0.60\t0.0204\nSYN0312\t-0.31\t0.212\nSYN0313\t-0.61\t0.0311\nSYN0314\t-0.37\t0.158\nSYN0315\t-0.61\t0.13\nSYN0316\t-0.23\t0.473\nSYN0317\t0.09\t0.452\nSYN0318\t-0.35\t0.216\nSYN0319\t-0.20\t0.515\nSYN0320\t-0.39\t0.378\nSYN0321\t-0.42\t0.238\nSYN0322\t-0.61\t0.0488\nSYN0323\t1.61\t0.00163\nSYN0324\t2.29\t0.000295\nSYN0325\t-0.27\t0.0483\nSYN0326\t0.86\t0.0204\nSYN0327\t-0.37\t0.309\nSYN0328\t1.49\t0.00174\nSYN0329\t-2.36\t0.000993\nSYN0330\t-0.21\t0.437\nSYN0331\t1.81\t0.000216\nSYN0332\t-0.19\t0.293\nSYN0333\t2.51\t0.00227\nSYN0334\t1.30\t0.00126\nSYN0335\t-0.16\t0.554\nSYN0336\t1.69\t0.00336\nSYN0337\t0.03\t0.909\nSYN0338\t-0.34\t0.126\nSYN0339\t-0.32\t0.333\nSYN0340\t-1.36\t0.000919\nSYN0341\t-0.34\t0.332\nSYN0342\t-1.16\t0.000741\nSYN0343\t1.07\t0.0231\nSYN0344\t-2.98\t0.000216\nSYN0345\t-0.51\t0.0743\nSYN0346\t-2.93\t0.00104\nSYN0347\t-0.60\t0.0959\nSYN0348\t-2.63\t0.00148\nSYN0349\t-0.17\t0.332\nSYN0350\t-2.18\t0.00126\nSYN0351\t-2.74\t0.000216\nSYN0352\t-0.17\t0.333\nSYN0353\t-0.27\t0.439\nSYN0354\t-0.39\t0.0311\nSYN0355\t1.12\t0.0189\nSYN0356\t-2.92\t9.34e-05\nSYN0357\t-0.31\t0.377\nSYN0358\t-0.11\t0.665\nSYN0359\t-2.35\t0.00103\nSYN0360\t-0.99\t0.00465\nSYN0361\t-0.88\t0.000425\nSYN0362\t-0.23\t0.45\nSYN0363\t-1.04\t0.000919\nSYN0364\t1.10\t0.00174\nSYN0365\t2.69\t0.000839\nSYN0366\t-3.14\t0.000216\nSYN0367\t-2.15\t0.00104\nSYN0368\t2.02\t0.00135\nSYN0369\t-0.47\t0.168\nSYN0370\t-0.30\t0.202\nSYN0371\t-1.26\t0.172\nSYN0372\t-0.22\t0.186\nSYN0373\t-2.50\t0.000102\nSYN0374\t1.94\t0.0046\nSYN0375\t-3.33\t0.000102\nSYN0376\t1.51\t0.00104\nSYN0377\t-0.17\t0.294\nSYN0378\t-0.16\t0.181\nSYN0379\t-0.31\t0.193\nSYN0380\t-1.74\t0.0034\nSYN0381\t-0.22\t0.0343\nSYN0382\t1.28\t0.000993\nSYN0383\t-1.87\t0.00398\nSYN0384\t-0.46\t0.139\nSYN0385\t-0.16\t0.27\nSYN0386\t0.27\t0.305\nSYN0387\t1.44\t0.00614\nSYN0388\t-3.21\t4.15e-05\nSYN0389\t-0.27\t0.248\nSYN0390\t-0.12\t0.795\nSYN0391\t-1.30\t0.00103\nSYN0392\t-0.58\t0.0928\nSYN0393\t-2.86\t0.000255\nSYN0394\t1.26\t0.0206\nSYN0395\t1.84\t0.00614\nSYN0396\t-0.61\t0.0848\nSYN0397\t-1.45\t0.00223\nSYN0398\t-0.36\t0.0901\nSYN0399\t-0.05\t0.77\nSYN0400\t0.92\t0.00174\nSYN0401\t-0.28\t0.161\nSYN0402\t-0.30\t0.33\nSYN0403\t-1.85\t0.00288\nSYN0404\t-0.40\t0.248\nSYN0405\t-0.01\t0.977\nSYN0406\t-0.24\t0.457\nSYN0407\t-0.37\t0.145\nSYN0408\t1.86\t0.000613\nSYN0409\t-1.03\t0.0365\nSYN0410\t-0.22\t0.0901\nSYN0411\t-1.99\t0.000589\nSYN0412\t-3.02\t6.39e-06\nSYN0413\t-0.27\t0.429\nSYN0414\t-1.58\t0.000402\nSYN0415\t0.16\t0.775\nSYN0416\t1.93\t0.00267\nSYN0417\t-0.50\t0.168\nSYN0418\t2.49\t0.00177\nSYN0419\t-2.79\t0.000266\nSYN0420\t-2.65\t0.00126\nSYN0421\t1.10\t0.00104\nSYN0422\t-0.16\t0.33\nSYN0423\t2.58\t0.000102\nSYN0424\t1.70\t0.000712\nSYN0425\t1.05\t0.0476\nSYN0426\t-0.19\t0.567\nSYN0427\t-0.37\t0.157\nSYN0428\t-2.92\t0.000102\nSYN0429\t-2.80\t0.0126\nSYN0430\t-0.41\t0.108\nSYN0431\t2.69\t0.000984\nSYN0432\t-2.22\t4.15e-05\nSYN0433\t-0.28\t0.332\nSYN0434\t-0.60\t0.0928\nSYN0435\t-0.00\t0.999\nSYN0436\t1.95\t0.000425\nSYN0437\t-2.26\t0.0014\nSYN0438\t-0.21\t0.137\nSYN0439\t-2.59\t0.00221\nSYN0440\t1.69\t0.0289\nSYN0441\t-2.20\t0.00104\nSYN0442\t0.03\t0.928\nSYN0443\t0.76\t0.0365\nSYN0444\t2.45\t0.000102\nSYN0445\t1.06\t0.000902\nSYN0446\t-0.86\t0.0161\nSYN0447\t-0.30\t0.184\nSYN0448\t1.18\t0.000447\nSYN0449\t-2.08\t0.00474\nSYN0450\t-3.05\t0.000592\nSYN0451\t-2.38\t0.00164\nSYN0452\t1.18\t0.0207\nSYN0453\t0.38\t0.177\nSYN0454\t-0.30\t0.298\nSYN0455\t-0.56\t0.0928\nSYN0456\t-2.92\t0.000102\nSYN0457\t2.60\t0.00104\nSYN0458\t-0.26\t0.165\nSYN0459\t-0.29\t0.336\nSYN0460\t-1.07\t0.0194\nSYN0461\t-0.36\t0.226\nSYN0462\t0.49\t0.363\nSYN0463\t2.17\t0.000102\nSYN0464\t2.02\t0.00413\nSYN0465\t1.85\t0.00075\nSYN0466\t1.49\t0.00227\nSYN0467\t-0.91\t0.0669\nSYN0468\t2.56\t0.00104\nSYN0469\t-1.84\t0.00227\nSYN0470\t2.42\t0.00103\nSYN0471\t-1.68\t0.437\nSYN0472\t-0.51\t0.812\nSYN0473\t-0.70\t0.312\nSYN0474\t0.07\t0.944\nSYN0475\t-0.46\t0.856\nSYN0476\t-0.97\t0.439\nSYN0477\t-1.51\t0.298\nSYN0478\t-0.14\t0.884\nSYN0479\t-0.12\t0.904\nSYN0480\t-0.36\t0.885\nSYN0481\t-1.06\t0.439\nSYN0482\t-1.55\t0.196\nSYN0483\t-0.30\t0.562\nSYN0484\t-2.69\t0.417\nSYN0485\t-0.95\t0.445\nSYN0486\t0.05\t0.947\nSYN0487\t0.73\t0.458\nSYN0488\t-0.84\t0.228\nSYN0489\t-0.40\t0.457\nSYN0490\t-0.57\t0.615\nSYN0491\t0.48\t0.705\nSYN0492\t-2.40\t0.116\nSYN0493\t-0.65\t0.702\nSYN0494\t0.38\t0.613\nSYN0495\t0.75\t0.432\nSYN0496\t-1.28\t0.137\nSYN0497\t-0.57\t0.638\nSYN0498\t-0.35\t0.81\nSYN0499\t-1.36\t0.0817\nSYN0500\t1.03\t0.26\nSYN0501\t-0.64\t0.442\nSYN0502\t-1.09\t0.248\nSYN0503\t-0.87\t0.554\nSYN0504\t0.10\t0.812\nSYN0505\t-0.34\t0.702\nSYN0506\t-0.53\t0.567\nSYN0507\t1.25\t0.369\nSYN0508\t-0.37\t0.559\nSYN0509\t-0.38\t0.787\nSYN0510\t-0.58\t0.613\nSYN0511\t-0.04\t0.976\nSYN0512\t0.65\t0.554\nSYN0513\t0.62\t0.439\nSYN0514\t-0.03\t0.969\nSYN0515\t1.91\t0.545\nSYN0516\t-0.39\t0.775\nSYN0517\t-0.99\t0.437\nSYN0518\t-0.36\t0.775\nSYN0519\t0.26\t0.772\nSYN0520\t0.43\t0.585\nSYN0521\t-0.38\t0.576\nSYN0522\t-0.55\t0.256\nSYN0523\t-0.80\t0.326\nSYN0524\t-0.66\t0.256\nSYN0525\t-0.55\t0.376\nSYN0526\t0.33\t0.437\nSYN0527\t0.56\t0.562\nSYN0528\t-0.75\t0.482\nSYN0529\t-0.81\t0.336\nSYN0530\t-0.41\t0.713\nSYN0531\t-0.88\t0.439\nSYN0532\t-1.07\t0.38\nSYN0533\t-0.84\t0.509\nSYN0534\t0.28\t0.81\nSYN0535\t-0.31\t0.783\nSYN0536\t0.36\t0.657\nSYN0537\t-0.83\t0.702\nSYN0538\t-0.19\t0.77\nSYN0539\t-0.55\t0.212\nSYN0540\t-0.25\t0.705\nSYN0541\t-0.18\t0.805\nSYN0542\t-0.37\t0.702\nSYN0543\t-0.03\t0.958\nSYN0544\t-0.52\t0.573\nSYN0545\t1.05\t0.387\nSYN0546\t0.01\t0.97\nSYN0547\t-0.16\t0.576\nSYN0548\t-0.05\t0.89\nSYN0549\t-0.19\t0.483\nSYN0550\t-0.19\t0.361\nSYN0551\t0.14\t0.612\nSYN0552\t-0.13\t0.457\nSYN0553\t-0.09\t0.445\nSYN0554\t-0.16\t0.458\nSYN0555\t0.01\t0.93\nSYN0556\t-0.11\t0.739\nSYN0557\t-0.07\t0.771\nSYN0558\t-0.39\t0.228\nSYN0559\t-0.25\t0.552\nSYN0560\t-0.43\t0.14\nSYN0561\t-0.21\t0.417\nSYN0562\t0.04\t0.921\nSYN0563\t-0.53\t0.124\nSYN0564\t-0.35\t0.256\nSYN0565\t-0.07\t0.895\nSYN0566\t-0.14\t0.712\nSYN0567\t-0.18\t0.184\nSYN0568\t-0.21\t0.226\nSYN0569\t-0.11\t0.657\nSYN0570\t0.22\t0.607\nSYN0571\t-0.09\t0.61\nSYN0572\t-0.29\t0.252\nSYN0573\t-0.05\t0.772\nSYN0574\t-0.25\t0.219\nSYN0575\t-0.13\t0.712\nSYN0576\t-0.33\t0.0477\nSYN0577\t-0.26\t0.378\nSYN0578\t-0.56\t0.269\nSYN0579\t-0.26\t0.402\nSYN0580\t-0.56\t0.242\nSYN0581\t-0.31\t0.256\nSYN0582\t-0.11\t0.77\nSYN0583\t-0.40\t0.161\nSYN0584\t-0.19\t0.664\nSYN0585\t-0.12\t0.687\nSYN0586\t-0.14\t0.446\nSYN0587\t-0.34\t0.42\nSYN0588\t-0.28\t0.383\nSYN0589\t-0.20\t0.589\nSYN0590\t-0.30\t0.287\nSYN0591\t-0.16\t0.248\nSYN0592\t0.18\t0.626\nSYN0593\t-0.14\t0.584\nSYN0594\t-0.42\t0.0669\nSYN0595\t-0.24\t0.00174\nSYN0596\t-0.24\t0.00174\nSYN0597\t-0.24\t0.00174\nSYN0598\t-0.24\t0.00174\nSYN0599\t-0.24\t0.00174\nSYN0600\t-0.24\t0.00174\n"}],"exclude":["SYN0595","SYN0596","SYN0597","SYN0598","SYN0599","SYN0600"]}</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/plotly.js/2.35.2/plotly-cartesian.min.js"></script>
+<script>window.Plotly || document.write('<script src="https://cdn.plot.ly/plotly-cartesian-2.35.2.min.js"><\/script>');</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+
+<script>
+/* CORE-BEGIN  (pure functions, no DOM; mirrored by refgene_ranker.py and compared in tests/) */
+var RGR = (function () {
+  'use strict';
+  var VERSION = '1.0.0';
+  var PADJ_NAMES = ['padj', 'adj.p.val', 'adj.pval', 'adj_pval', 'adjpval', 'p.adjust', 'p_adj',
+    'padjust', 'fdr', 'qvalue', 'q_value', 'q.value', 'qval', 'adj.p', 'p.adj', 'bh', 'padj_bh'];
+  var LENGTH_NAMES = ['length', 'effective_length', 'gene_length', 'len'];
+
+  function parseNum(v) {
+    if (typeof v === 'number') return v;
+    if (v == null) return NaN;
+    var s = String(v).trim();
+    if (s === '') return NaN;
+    var u = s.toUpperCase();
+    if (u === 'NA' || u === 'NAN' || u === 'NULL') return NaN;
+    var x = Number(s);
+    if (Number.isNaN(x) && s.indexOf(',') >= 0) x = Number(s.replace(',', '.'));
+    return x;
+  }
+
+  function splitLine(line, sep) {
+    if (line.indexOf('"') < 0) return line.split(sep);
+    var out = [], cur = '', q = false;
+    for (var i = 0; i < line.length; i++) {
+      var c = line[i];
+      if (q) {
+        if (c === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else q = false; }
+        else cur += c;
+      } else if (c === '"') q = true;
+      else if (c === sep) { out.push(cur); cur = ''; }
+      else cur += c;
+    }
+    out.push(cur);
+    return out;
+  }
+
+  /* Text table -> {header: [], rows: [[]]} of strings. Tab, semicolon or comma separated. */
+  function parseDelimited(text) {
+    if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+    var lines = text.split(/\r\n|\n|\r/);
+    var start = 0;
+    while (start < lines.length && (lines[start].trim() === '' || lines[start][0] === '#')) start++;
+    if (start >= lines.length) throw new Error('The file is empty.');
+    var head = lines[start];
+    var seps = ['\t', ';', ','], sep = '\t', best = 0;
+    seps.forEach(function (s) { var n = head.split(s).length - 1; if (n > best) { best = n; sep = s; } });
+    var header = splitLine(head, sep).map(function (h) { return h.trim(); });
+    var rows = [];
+    for (var i = start + 1; i < lines.length; i++) {
+      if (lines[i].trim() === '') continue;
+      rows.push(splitLine(lines[i], sep));
+    }
+    return fixShape({ header: header, rows: rows });
+  }
+
+  /* Rows one field longer than the header (R write.table with row names): name the first column. */
+  function fixShape(t) {
+    if (t.rows.length && t.rows[0].length === t.header.length + 1) t.header = ['gene_id'].concat(t.header);
+    var w = t.header.length;
+    t.rows.forEach(function (r) { while (r.length < w) r.push(''); });
+    t.header = t.header.map(function (h, i) { return h === '' ? (i === 0 ? 'gene_id' : 'column_' + (i + 1)) : h; });
+    return t;
+  }
+
+  function isNumericColumn(rows, c) {
+    var filled = 0, ok = 0;
+    for (var i = 0; i < rows.length; i++) {
+      var v = rows[i][c];
+      var s = v == null ? '' : String(v).trim();
+      if (s === '' || /^(NA|NAN|NULL)$/i.test(s)) continue;
+      filled++;
+      if (!Number.isNaN(parseNum(s))) ok++;
+    }
+    return filled > 0 && ok / filled > 0.95;
+  }
+
+  /* Table -> genes x samples matrix (row-major Float64Array). */
+  function toMatrix(table) {
+    var H = table.header, R = table.rows, n = R.length;
+    if (H.length < 2) throw new Error('The table has fewer than two columns. Check the column separator.');
+    var ids = new Array(n), seen = new Set();
+    for (var i = 0; i < n; i++) {
+      var id = String(R[i][0]).trim();
+      if (seen.has(id)) throw new Error('Gene ID "' + id + '" occurs more than once. Gene IDs must be unique.');
+      seen.add(id); ids[i] = id;
+    }
+    var nameCol = -1, lengthCol = -1, sampleCols = [];
+    for (var c = 1; c < H.length; c++) {
+      if (isNumericColumn(R, c)) {
+        if (LENGTH_NAMES.indexOf(H[c].toLowerCase()) >= 0) { if (lengthCol < 0) lengthCol = c; }
+        else sampleCols.push(c);
+      } else if (nameCol < 0) nameCol = c;
+    }
+    if (!sampleCols.length) throw new Error('No numeric sample columns were found.');
+    var s = sampleCols.length, values = new Float64Array(n * s), blanks = 0;
+    for (i = 0; i < n; i++) for (var k = 0; k < s; k++) {
+      var x = parseNum(R[i][sampleCols[k]]);
+      if (Number.isNaN(x)) { x = 0; blanks++; }
+      values[i * s + k] = x;
+    }
+    return {
+      ids: ids,
+      names: nameCol >= 0 ? R.map(function (r) { return String(r[nameCol]).trim(); }) : null,
+      lengths: lengthCol >= 0 ? R.map(function (r) { return parseNum(r[lengthCol]); }) : null,
+      samples: sampleCols.map(function (c) { return H[c]; }),
+      values: values, nGenes: n, nSamples: s, blanks: blanks
+    };
+  }
+
+  /* Raw counts -> CPM, or TPM when gene lengths are given. Computed on all genes in the table. */
+  function normalizeCounts(counts, n, s, lengths) {
+    var out = new Float64Array(n * s);
+    for (var k = 0; k < s; k++) {
+      var tot = 0, i;
+      for (i = 0; i < n; i++) tot += lengths ? counts[i * s + k] / lengths[i] : counts[i * s + k];
+      for (i = 0; i < n; i++) out[i * s + k] = (lengths ? counts[i * s + k] / lengths[i] : counts[i * s + k]) / tot * 1e6;
+    }
+    return out;
+  }
+
+  /* Ascending rank, ties share the lowest rank (pandas method="min"). */
+  function rankMin(vals) {
+    var n = vals.length, idx = new Array(n), r = new Int32Array(n);
+    for (var i = 0; i < n; i++) idx[i] = i;
+    var key = function (v) { return Number.isNaN(v) ? Infinity : v; };
+    idx.sort(function (a, b) { return key(vals[a]) - key(vals[b]) || a - b; });
+    for (i = 0; i < n; i++) {
+      r[idx[i]] = (i > 0 && key(vals[idx[i]]) === key(vals[idx[i - 1]])) ? r[idx[i - 1]] : i + 1;
+    }
+    return r;
+  }
+
+  /* Pairwise stability (geNorm-style M over ALL retained genes), in resumable chunks.
+     state = pairwiseInit(X, n, s, pseudocount); pairwiseStep(state, rows) until state.i >= n. */
+  function pairwiseInit(X, n, s, pseudo) {
+    var z = new Float64Array(n * s), v = new Float64Array(n);
+    for (var i = 0; i < n; i++) {
+      var m = 0, k;
+      for (k = 0; k < s; k++) { var l = Math.log2(X[i * s + k] + pseudo); z[i * s + k] = l; m += l; }
+      m /= s;
+      var ss = 0;
+      for (k = 0; k < s; k++) { z[i * s + k] -= m; ss += z[i * s + k] * z[i * s + k]; }
+      v[i] = ss / (s - 1);
+    }
+    return { z: z, v: v, n: n, s: s, sums: new Float64Array(n), i: 0 };
+  }
+  function pairwiseStep(st, rows) {
+    var z = st.z, v = st.v, n = st.n, s = st.s, sums = st.sums;
+    var stop = Math.min(n, st.i + rows);
+    for (var i = st.i; i < stop; i++) {
+      var oi = i * s;
+      for (var j = i + 1; j < n; j++) {
+        var oj = j * s, dot = 0;
+        for (var k = 0; k < s; k++) dot += z[oi + k] * z[oj + k];
+        var d2 = v[i] + v[j] - 2 * dot / (s - 1);
+        var d = d2 > 0 ? Math.sqrt(d2) : 0;
+        sums[i] += d; sums[j] += d;
+      }
+    }
+    st.i = stop;
+    return stop >= n;
+  }
+  function pairwiseResult(st) {
+    var out = new Float64Array(st.n);
+    for (var i = 0; i < st.n; i++) out[i] = st.sums[i] / (st.n - 1);
+    return out;
+  }
+
+  /* Find the gene-ID column (best overlap with matrix IDs) and adjusted-p column of a DE table. */
+  function detectDE(table, idSet) {
+    var H = table.header, lower = H.map(function (h) { return h.toLowerCase(); });
+    var pCol = -1;
+    for (var a = 0; a < PADJ_NAMES.length && pCol < 0; a++) pCol = lower.indexOf(PADJ_NAMES[a]);
+    var idCol = -1, bestHits = 0;
+    for (var c = 0; c < H.length; c++) {
+      if (c === pCol) continue;
+      var hits = 0;
+      for (var i = 0; i < table.rows.length; i++) if (idSet.has(String(table.rows[i][c]).trim())) hits++;
+      if (hits > bestHits) { bestHits = hits; idCol = c; }
+    }
+    return { idCol: idCol, pCol: pCol, matched: bestHits };
+  }
+
+  /* des: [{name, table, idCol, pCol}]  pCol = -2 means "wide": every numeric column is a contrast. */
+  function countDE(des, ids, cutoff) {
+    var pos = new Map(); ids.forEach(function (g, i) { pos.set(g, i); });
+    var nDE = new Int32Array(ids.length), contrasts = [];
+    des.forEach(function (d) {
+      var cols = [];
+      if (d.pCol === -2) {
+        for (var c = 0; c < d.table.header.length; c++) if (c !== d.idCol && isNumericColumn(d.table.rows, c)) cols.push(c);
+      } else cols.push(d.pCol);
+      cols.forEach(function (c) {
+        var sig = new Set();
+        d.table.rows.forEach(function (r) {
+          var p = parseNum(r[c]);
+          if (!Number.isNaN(p) && p < cutoff) { var g = String(r[d.idCol]).trim(); if (pos.has(g)) sig.add(g); }
+        });
+        sig.forEach(function (g) { nDE[pos.get(g)]++; });
+        contrasts.push({ name: d.pCol === -2 ? d.name + ' : ' + d.table.header[c] : d.name, significant: sig.size });
+      });
+    });
+    return { nDE: nDE, contrasts: contrasts };
+  }
+
+  /* Filtering. inp: {ids, names, expr, counts|null, nGenes, nSamples, use:[sample index], groups:[label per used sample],
+       excludeIds:Set, excludeRegex:RegExp|null, nDE:Int32Array|null, nContrasts, params:{minExpr,minCount,alpha,beta,pseudo}} */
+  function prepare(inp) {
+    var S = inp.nSamples, use = inp.use, s = use.length, P = inp.params;
+    if (s < 3) throw new Error('At least 3 samples are needed; ' + s + ' are selected.');
+    var keep = [], excluded = 0;
+    for (var i = 0; i < inp.nGenes; i++) {
+      var id = inp.ids[i], nm = inp.names ? inp.names[i] : '';
+      if (inp.excludeIds && (inp.excludeIds.has(id) || (nm && inp.excludeIds.has(nm)))) { excluded++; continue; }
+      if (inp.excludeRegex && (inp.excludeRegex.test(id) || (nm && inp.excludeRegex.test(nm)))) { excluded++; continue; }
+      var ok = true;
+      for (var k = 0; k < s && ok; k++) {
+        if (!(inp.expr[i * S + use[k]] >= P.minExpr)) ok = false;
+        else if (inp.counts && !(inp.counts[i * S + use[k]] >= P.minCount)) ok = false;
+      }
+      if (ok) keep.push(i);
+    }
+    var n = keep.length;
+    if (n < 3) throw new Error('Only ' + n + ' genes pass the expression filter. Lower the minimum abundance or count, or check the value type in step 1.');
+    var X = new Float64Array(n * s);
+    for (var a = 0; a < n; a++) for (k = 0; k < s; k++) X[a * s + k] = inp.expr[keep[a] * S + use[k]];
+    return { inp: inp, keep: keep, X: X, n: n, s: s, excluded: excluded };
+  }
+
+  function finish(ctx, M) {
+    var inp = ctx.inp, X = ctx.X, n = ctx.n, s = ctx.s, P = inp.params, groups = inp.groups;
+    var labels = [], members = {};
+    groups.forEach(function (g, k) { if (!members[g]) { members[g] = []; labels.push(g); } members[g].push(k); });
+    var used = labels.filter(function (g) { return members[g].length >= 2; });
+    var cv = new Float64Array(n), rows = new Array(n);
+    for (var a = 0; a < n; a++) {
+      var o = a * s, sum = 0, mn = Infinity, mx = -Infinity, k;
+      for (k = 0; k < s; k++) { var x = X[o + k]; sum += x; if (x < mn) mn = x; if (x > mx) mx = x; }
+      var mean = sum / s, ss = 0;
+      for (k = 0; k < s; k++) ss += (X[o + k] - mean) * (X[o + k] - mean);
+      var sd = Math.sqrt(ss / (s - 1));
+      cv[a] = sd / mean;
+      var gmeans = {}, lo = Infinity, hi = -Infinity;
+      labels.forEach(function (g) {
+        var t = 0; members[g].forEach(function (kk) { t += X[o + kk]; });
+        gmeans[g] = t / members[g].length;
+      });
+      used.forEach(function (g) { if (gmeans[g] < lo) lo = gmeans[g]; if (gmeans[g] > hi) hi = gmeans[g]; });
+      var gmfc = used.length < 2 ? 1 : (lo > 0 ? hi / lo : Infinity);
+      // auxiliary group-aware SD on the log2 scale (not part of the score)
+      var gsd = NaN;
+      if (used.length >= 2) {
+        var lg = new Array(s), overall = 0;
+        for (k = 0; k < s; k++) { lg[k] = Math.log2(X[o + k] + P.pseudo); overall += lg[k]; }
+        overall /= s;
+        var wsum = 0, ntot = 0, devs = [];
+        used.forEach(function (g) {
+          var mm = members[g], m = 0, v = 0;
+          mm.forEach(function (kk) { m += lg[kk]; }); m /= mm.length;
+          mm.forEach(function (kk) { v += (lg[kk] - m) * (lg[kk] - m); }); v /= (mm.length - 1);
+          wsum += v * mm.length; ntot += mm.length; devs.push(m - overall);
+        });
+        var within = wsum / ntot, dm = 0, dv = 0;
+        devs.forEach(function (d) { dm += d; }); dm /= devs.length;
+        devs.forEach(function (d) { dv += (d - dm) * (d - dm); }); dv /= (devs.length - 1);
+        gsd = Math.sqrt(Math.max(dv - within / (ntot / used.length), 0) + within);
+      }
+      var gi = ctx.keep[a], nde = inp.nDE ? inp.nDE[gi] : 0;
+      var frac = inp.nContrasts > 0 ? nde / inp.nContrasts : 0;
+      rows[a] = {
+        rank: 0, gene_id: inp.ids[gi], gene_name: inp.names ? inp.names[gi] : '',
+        mean_expr: mean, CV: cv[a], CV_rank: 0, pairwise_stability: M[a], pairwise_rank: 0, rank_score: 0,
+        GMFC: gmfc, GMFC_penalty: Math.pow(gmfc, P.beta), n_DE: nde, n_contrasts: inp.nContrasts,
+        DE_fraction: frac, DE_penalty: 1 + P.alpha * frac, final_score: 0,
+        sd_expr: sd, min_expr: mn, max_expr: mx, MFC: mn > 0 ? mx / mn : NaN, MFC_x_CV: mn > 0 ? mx / mn * cv[a] : NaN,
+        group_aware_SD: gsd, _means: gmeans, _row: a
+      };
+    }
+    var cr = rankMin(cv), mr = rankMin(M);
+    rows.forEach(function (r, a) {
+      r.CV_rank = cr[a]; r.pairwise_rank = mr[a];
+      r.rank_score = Math.sqrt(cr[a] * mr[a]);
+      r.final_score = r.rank_score * r.DE_penalty * r.GMFC_penalty;
+    });
+    var key = function (v) { return Number.isNaN(v) ? Infinity : v; };
+    rows.sort(function (p, q) { return key(p.final_score) - key(q.final_score) || p._row - q._row; });
+    rows.forEach(function (r, i) { r.rank = i + 1; });
+    return { rows: rows, groupLabels: labels, groupsUsed: used, groupSizes: labels.map(function (g) { return members[g].length; }),
+      nRetained: n, nExcluded: ctx.excluded, nInput: inp.nGenes, nSamples: s };
+  }
+
+  function analyze(inp) {
+    var ctx = prepare(inp);
+    var st = pairwiseInit(ctx.X, ctx.n, ctx.s, inp.params.pseudo);
+    pairwiseStep(st, ctx.n);
+    return finish(ctx, pairwiseResult(st));
+  }
+
+  var EXPORT_COLUMNS = ['rank', 'gene_id', 'gene_name', 'mean_expr', 'CV', 'CV_rank', 'pairwise_stability', 'pairwise_rank',
+    'rank_score', 'GMFC', 'GMFC_penalty', 'n_DE', 'n_contrasts', 'DE_fraction', 'DE_penalty', 'final_score',
+    'sd_expr', 'min_expr', 'max_expr', 'MFC', 'MFC_x_CV', 'group_aware_SD'];
+
+  return { VERSION: VERSION, parseNum: parseNum, parseDelimited: parseDelimited, fixShape: fixShape, toMatrix: toMatrix,
+    normalizeCounts: normalizeCounts, rankMin: rankMin, pairwiseInit: pairwiseInit, pairwiseStep: pairwiseStep,
+    pairwiseResult: pairwiseResult, detectDE: detectDE, countDE: countDE, prepare: prepare, finish: finish,
+    analyze: analyze, isNumericColumn: isNumericColumn, EXPORT_COLUMNS: EXPORT_COLUMNS };
+})();
+if (typeof module !== 'undefined' && module.exports) module.exports = RGR;
+/* CORE-END */
+</script>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var el = function (tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+  var S = {
+    expr: null, exprName: '', counts: null, countsName: '',
+    samples: [],            // [{name, use, group}]
+    sheet: null,            // {header, rows, name}
+    des: [],                // [{name, table, idCol, pCol}]
+    result: null, input: null, isExample: false, stale: false,
+    sort: { key: 'rank', dir: 1 }, page: 0, query: '', running: false
+  };
+  var PAGE = 50, TOP_N = 15, EX = null;
+  function groupVar(i) { return i < 8 ? 'var(--g' + (i + 1) + ')' : 'var(--mark-muted)'; }
+  function lengthsOk(E) { return !!E.lengths && E.lengths.every(function (l) { return l > 0; }); }
+
+  /* ---------- reading files ---------- */
+  function readFile(file) {
+    return file.arrayBuffer().then(function (buf) {
+      var b = new Uint8Array(buf.slice(0, 4));
+      var isZip = b[0] === 0x50 && b[1] === 0x4B, isOle = b[0] === 0xD0 && b[1] === 0xCF;
+      if (isZip || isOle) {
+        if (typeof XLSX === 'undefined') throw new Error('Excel files cannot be read because the spreadsheet library did not load. Save the table as CSV or TSV.');
+        var wb = XLSX.read(buf, { type: 'array' });
+        var aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' });
+        aoa = aoa.filter(function (r) { return r.some(function (c) { return String(c).trim() !== ''; }); });
+        if (!aoa.length) throw new Error('The first sheet is empty.');
+        var header = aoa[0].map(function (h) { return String(h).trim(); });
+        return RGR.fixShape({ header: header, rows: aoa.slice(1).map(function (r) { return r.map(function (c) { return c == null ? '' : c; }); }) });
+      }
+      return RGR.parseDelimited(new TextDecoder('utf-8').decode(buf));
+    });
+  }
+
+  function guessGroup(name) {
+    var g = name.replace(/[\s_.\-]*(rep(licate)?)?[\s_.\-]*\d+$/i, '');
+    return g || name;
+  }
+
+  function setExpr(table, name) {
+    var m = RGR.toMatrix(table);
+    S.expr = m; S.exprName = name; S.counts = null; S.countsName = '';
+    S.samples = m.samples.map(function (n) { return { name: n, use: true, group: guessGroup(n) }; });
+    S.sheet = null; $('wrapGroupCol').hidden = true;
+    $('statusExpr').textContent = '';
+    $('statusExpr').append(el('strong', null, name), ' · ' + m.nGenes.toLocaleString('en') + ' genes × ' + m.nSamples + ' samples' +
+      (m.names ? ' · gene names' : '') + (m.lengths ? ' · lengths' : '') + (m.blanks ? ' · ' + m.blanks + ' empty cells read as 0' : ''));
+    $('statusCounts').textContent = 'optional';
+    syncVtype(); renderSamples(); refreshDE(); markStale();
+  }
+
+  function setCounts(table, name) {
+    var m = RGR.toMatrix(table), E = S.expr;
+    if (!E) throw new Error('Load the expression table first.');
+    var pos = new Map(); m.ids.forEach(function (g, i) { pos.set(g, i); });
+    var col = E.samples.map(function (sn) { return m.samples.indexOf(sn); });
+    var missS = E.samples.filter(function (sn, i) { return col[i] < 0; });
+    if (missS.length) throw new Error('Samples missing from the count table: ' + missS.slice(0, 6).join(', ') + (missS.length > 6 ? '…' : ''));
+    var out = new Float64Array(E.nGenes * E.nSamples), missG = 0;
+    for (var i = 0; i < E.nGenes; i++) {
+      var r = pos.get(E.ids[i]);
+      if (r === undefined) { missG++; continue; }
+      for (var k = 0; k < E.nSamples; k++) out[i * E.nSamples + k] = m.values[r * m.nSamples + col[k]];
+    }
+    if (missG === E.nGenes) throw new Error('The count table shares no gene IDs with the expression table.');
+    S.counts = out; S.countsName = name;
+    $('statusCounts').textContent = '';
+    $('statusCounts').append(el('strong', null, name), ' · matched ' + (E.nGenes - missG).toLocaleString('en') + ' genes' + (missG ? ' (' + missG + ' missing, treated as 0 counts)' : ''));
+    markStale();
+  }
+
+  function applySheet() {
+    var sh = S.sheet; if (!sh) return;
+    var gc = parseInt($('selGroupCol').value, 10);
+    var map = new Map();
+    sh.rows.forEach(function (r) { map.set(String(r[0]).trim(), String(r[gc]).trim()); });
+    var hit = 0;
+    S.samples.forEach(function (s) { if (map.has(s.name)) { s.use = true; s.group = map.get(s.name); hit++; } else s.use = false; });
+    var unknown = []; map.forEach(function (v, k) { if (!S.samples.some(function (s) { return s.name === k; })) unknown.push(k); });
+    var w = $('warnSamples');
+    if (hit === 0) { w.hidden = false; w.textContent = 'No sample IDs in ' + sh.name + ' match the column names of the expression table.'; S.samples.forEach(function (s) { s.use = true; }); }
+    else if (unknown.length) { w.hidden = false; w.textContent = unknown.length + ' sample(s) in the sheet are not in the table: ' + unknown.slice(0, 5).join(', ') + (unknown.length > 5 ? '…' : ''); }
+    else w.hidden = true;
+    renderSamples(); markStale();
+  }
+
+  function setSheet(table, name) {
+    if (table.header.length < 2) throw new Error('The sample sheet needs two columns: sample ID and group.');
+    S.sheet = { header: table.header, rows: table.rows, name: name };
+    var sel = $('selGroupCol'); sel.textContent = '';
+    var def = 1;
+    table.header.forEach(function (h, i) { if (i === 0) return; var o = el('option', null, h); o.value = i; sel.append(o); if (h.toLowerCase() === 'group') def = i; });
+    sel.value = def; $('wrapGroupCol').hidden = table.header.length < 3;
+    applySheet();
+  }
+
+  /* ---------- samples panel ---------- */
+  function renderSamples() {
+    var body = $('sampleBody'); body.textContent = '';
+    S.samples.forEach(function (s, i) {
+      var tr = el('tr');
+      var cb = el('input'); cb.type = 'checkbox'; cb.checked = s.use; cb.id = 'use_' + i; cb.setAttribute('aria-label', 'Use sample ' + s.name);
+      cb.addEventListener('change', function () { s.use = cb.checked; renderChips(); markStale(); });
+      var td1 = el('td'); td1.append(cb);
+      var td2 = el('td', 'mono', s.name);
+      var inp = el('input'); inp.type = 'text'; inp.value = s.group; inp.id = 'grp_' + i; inp.setAttribute('list', 'groupList'); inp.setAttribute('aria-label', 'Group of ' + s.name);
+      inp.addEventListener('change', function () { s.group = inp.value.trim(); renderChips(); markStale(); });
+      var td3 = el('td'); td3.append(inp);
+      tr.append(td1, td2, td3); body.append(tr);
+    });
+    renderChips();
+  }
+  function groupCounts() {
+    var order = [], n = {};
+    S.samples.forEach(function (s) { if (!s.use) return; var g = s.group || '(no group)'; if (!(g in n)) { n[g] = 0; order.push(g); } n[g]++; });
+    return order.map(function (g) { return { g: g, n: n[g] }; });
+  }
+  function renderChips() {
+    var box = $('groupChips'), dl = $('groupList'); box.textContent = ''; dl.textContent = '';
+    groupCounts().forEach(function (x, i) {
+      var chip = el('span', 'chip num'), dot = el('i'); dot.style.background = groupVar(i);
+      chip.append(dot, x.g + '  n=' + x.n); box.append(chip);
+      var o = el('option'); o.value = x.g; dl.append(o);
+    });
+  }
+
+  /* ---------- DE panel ---------- */
+  function idSet() { return new Set(S.expr ? S.expr.ids : []); }
+  function addDE(table, name) {
+    var d = RGR.detectDE(table, idSet());
+    S.des.push({ name: name, table: table, idCol: d.idCol, pCol: d.pCol, matched: d.matched });
+  }
+  function refreshDE() {
+    var ids = idSet();
+    S.des.forEach(function (d) { var x = RGR.detectDE(d.table, ids); d.idCol = x.idCol; d.matched = x.matched; if (d.pCol === -1) d.pCol = x.pCol; });
+    renderDE();
+  }
+  function renderDE() {
+    var box = $('deList'); box.textContent = '';
+    var cutoff = RGR.parseNum($('pPadj').value);
+    S.des.forEach(function (d, i) {
+      var item = el('div', 'deitem');
+      item.append(el('span', 'nm', d.name));
+      var rm = el('button', 'btn small', 'Remove'); rm.type = 'button';
+      rm.addEventListener('click', function () { S.des.splice(i, 1); renderDE(); markStale(); });
+      item.append(rm);
+      if (d.pCol < 0 && d.idCol >= 0 || d.asked) {
+        d.asked = true;
+        var line = el('span', 'row');
+        var sel = el('select'); sel.id = 'depcol_' + i; sel.setAttribute('aria-label', 'Adjusted p-value column of ' + d.name);
+        var o0 = el('option', null, 'choose…'); o0.value = -1; sel.append(o0);
+        d.table.header.forEach(function (h, c) { if (c === d.idCol) return; if (!RGR.isNumericColumn(d.table.rows, c)) return; var o = el('option', null, h); o.value = c; sel.append(o); });
+        var ow = el('option', null, 'every numeric column is one comparison'); ow.value = -2; sel.append(ow);
+        sel.value = d.pCol;
+        sel.addEventListener('change', function () { d.pCol = parseInt(sel.value, 10); renderDE(); markStale(); });
+        line.append(el('span', 'muted', 'adjusted p-values are in'), sel);
+        item.append(line);
+      }
+      var info;
+      if (d.idCol < 0) info = el('span', 'badge', 'no gene IDs match the table');
+      else if (d.pCol === -1) info = el('span', 'badge', 'adjusted p-value column not recognized');
+      else {
+        var c = RGR.countDE([d], S.expr.ids, cutoff);
+        var nsig = c.contrasts.map(function (x) { return x.significant; });
+        info = el('span', 'muted num', d.pCol === -2 ? c.contrasts.length + ' comparisons · ' + nsig.join(', ') + ' significant genes'
+          : nsig[0].toLocaleString('en') + ' significant genes (column “' + d.table.header[d.pCol] + '”)');
+      }
+      item.append(info);
+      box.append(item);
+    });
+    $('statusDE').textContent = S.des.length ? S.des.length + ' table' + (S.des.length > 1 ? 's' : '') + ' loaded' : 'one table per comparison';
+  }
+
+  /* ---------- running ---------- */
+  function markStale() { if (S.result && !S.running) { S.stale = true; $('staleBanner').hidden = false; } }
+  function showErr(id, msg) { var e = $(id); e.hidden = !msg; e.textContent = msg || ''; }
+
+  function buildInput() {
+    var E = S.expr; if (!E) throw new Error('Load an expression table in step 1.');
+    var vtype = $('vtCounts').checked ? 'counts' : 'normalized';
+    var expr, counts = null, unit;
+    if (vtype === 'counts') {
+      var useTpm = lengthsOk(E);
+      expr = RGR.normalizeCounts(E.values, E.nGenes, E.nSamples, useTpm ? E.lengths : null);
+      counts = E.values; unit = useTpm ? 'TPM computed from counts' : 'CPM computed from counts';
+    } else { expr = E.values; counts = S.counts; unit = 'as supplied'; }
+    var use = [], groups = [];
+    S.samples.forEach(function (s, i) { if (s.use) { use.push(i); groups.push(s.group || '(no group)'); } });
+    var P = { minExpr: RGR.parseNum($('pMinExpr').value), minCount: RGR.parseNum($('pMinCount').value), alpha: RGR.parseNum($('pAlpha').value),
+      beta: RGR.parseNum($('pBeta').value), padj: RGR.parseNum($('pPadj').value), pseudo: 1 };
+    ['minExpr', 'minCount', 'alpha', 'beta', 'padj'].forEach(function (k) { if (Number.isNaN(P[k]) || P[k] < 0) throw new Error('Settings must be non-negative numbers.'); });
+    var ex = new Set($('pExclude').value.split(/\r?\n/).map(function (x) { return x.trim(); }).filter(function (x) { return x && x[0] !== '#'; }));
+    var rx = null;
+    var good = S.des.filter(function (d) { return d.idCol >= 0 && d.pCol !== -1; });
+    var skipped = S.des.length - good.length;
+    var de = RGR.countDE(good, E.ids, P.padj);
+    return { ids: E.ids, names: E.names, expr: expr, counts: counts, nGenes: E.nGenes, nSamples: E.nSamples, use: use, groups: groups,
+      excludeIds: ex.size ? ex : null, excludeRegex: rx, nDE: de.contrasts.length ? de.nDE : null, nContrasts: de.contrasts.length, params: P,
+      _meta: { unit: unit, vtype: vtype, contrasts: de.contrasts, skippedDE: skipped, exclude: ex.size, exprName: S.exprName, sampleNames: use.map(function (i) { return S.samples[i].name; }), countsName: vtype === 'counts' ? S.exprName : S.countsName } };
+  }
+
+  function run() {
+    if (S.running) return Promise.resolve();
+    showErr('errRun', '');
+    var inp, ctx;
+    try { inp = buildInput(); ctx = RGR.prepare(inp); } catch (e) { showErr('errRun', e.message); return Promise.resolve(); }
+    S.running = true; $('btnRun').disabled = true; $('prog').hidden = false; $('prog').value = 0;
+    $('runStatus').textContent = 'Comparing ' + ctx.n.toLocaleString('en') + ' genes pairwise…';
+    var st = RGR.pairwiseInit(ctx.X, ctx.n, ctx.s, inp.params.pseudo);
+    var rowsPerStep = Math.max(1, Math.floor(4e6 / Math.max(1, ctx.n * ctx.s)));
+    return new Promise(function (resolve) {
+      (function step() {
+        var t0 = performance.now(), done = false;
+        while (!done && performance.now() - t0 < 40) done = RGR.pairwiseStep(st, rowsPerStep);
+        $('prog').value = 1 - Math.pow(1 - st.i / ctx.n, 2);
+        if (!done) { setTimeout(step, 0); return; }
+        S.result = RGR.finish(ctx, RGR.pairwiseResult(st)); S.input = inp; S.ctx = ctx;
+        S.running = false; S.stale = false; $('btnRun').disabled = false; $('prog').hidden = true; $('staleBanner').hidden = true;
+        $('runStatus').textContent = 'Ranked ' + ctx.n.toLocaleString('en') + ' genes.';
+        S.page = 0; S.sort = { key: 'rank', dir: 1 };
+        $('exampleBanner').hidden = !S.isExample;
+        renderResults(); resolve();
+      })();
+    });
+  }
+
+  /* ---------- results ---------- */
+  var fmt = {
+    int: function (v) { return v == null || Number.isNaN(v) ? '–' : Math.round(v).toLocaleString('en'); },
+    f2: function (v) { return fnum(v, 2); }, f3: function (v) { return fnum(v, 3); },
+    score: function (v) { return !Number.isFinite(v) ? (Number.isNaN(v) ? '–' : '∞') : (v >= 1e5 ? v.toExponential(2) : v.toFixed(2)); }
+  };
+  function fnum(v, d) { if (v == null || Number.isNaN(v)) return '–'; if (!Number.isFinite(v)) return '∞'; return v.toLocaleString('en', { minimumFractionDigits: d, maximumFractionDigits: d }); }
+
+  function columns() {
+    var N = S.input.nContrasts;
+    var main = [
+      { k: 'rank', l: 'Rank', f: fmt.int }, { k: 'gene_id', l: 'Gene ID', text: true }, { k: 'gene_name', l: 'Name', text: true },
+      { k: 'mean_expr', l: 'Mean abundance', f: fmt.f2 }, { k: 'CV', l: 'CV', f: fmt.f3 },
+      { k: 'pairwise_stability', l: 'Pairwise stability', f: fmt.f3 }, { k: 'GMFC', l: 'GMFC', f: fmt.f3 },
+      { k: 'n_DE', l: N ? 'DE comparisons' : 'DE (no tables)', de: true }, { k: 'final_score', l: 'Final score', f: fmt.score }];
+    if (!S.result.rows.some(function (r) { return r.gene_name; })) main.splice(2, 1);
+    return main;
+  }
+  function val(r, c) { return c.get ? c.get(r) : r[c.k]; }
+
+  function visibleRows() {
+    var rows = S.result.rows, q = S.query.toLowerCase();
+    if (q) rows = rows.filter(function (r) { return r.gene_id.toLowerCase().indexOf(q) >= 0 || (r.gene_name || '').toLowerCase().indexOf(q) >= 0; });
+    var c = columns().filter(function (x) { return x.k === S.sort.key; })[0];
+    if (c && !(S.sort.key === 'rank' && S.sort.dir === 1)) {
+      rows = rows.slice().sort(function (a, b) {
+        var x = val(a, c), y = val(b, c);
+        if (c.text) return S.sort.dir * String(x).localeCompare(String(y)) || a.rank - b.rank;
+        x = Number.isNaN(x) ? Infinity : x; y = Number.isNaN(y) ? Infinity : y;
+        return (x === y ? 0 : S.sort.dir * (x < y ? -1 : 1)) || a.rank - b.rank;
+      });
+    }
+    return rows;
+  }
+
+  function renderTable() {
+    var cols = columns(), head = $('rankHead'), body = $('rankBody');
+    head.textContent = ''; body.textContent = '';
+    cols.forEach(function (c) {
+      var th = el('th', c.text ? 'l' : null), b = el('button', null, c.l + (S.sort.key === c.k ? (S.sort.dir === 1 ? '  ▲' : '  ▼') : ''));
+      b.type = 'button';
+      if (S.sort.key === c.k) th.setAttribute('aria-sort', S.sort.dir === 1 ? 'ascending' : 'descending');
+      b.addEventListener('click', function () { S.sort = { key: c.k, dir: S.sort.key === c.k ? -S.sort.dir : 1 }; S.page = 0; renderTable(); });
+      th.append(b); head.append(th);
+    });
+    var rows = visibleRows(), pages = Math.max(1, Math.ceil(rows.length / PAGE));
+    if (S.page >= pages) S.page = pages - 1;
+    rows.slice(S.page * PAGE, S.page * PAGE + PAGE).forEach(function (r) {
+      var tr = el('tr'); tr.tabIndex = 0;
+      cols.forEach(function (c) {
+        var td = el('td', (c.text ? 'l ' : 'num ') + (c.k === 'rank' ? (r.rank <= TOP_N ? 'rk top15' : 'rk') : c.k === 'gene_id' ? 'mono' : ''));
+        if (c.de) { var p = el('span', 'pill num' + (r.n_DE > 0 ? ' hit' : ''), S.input.nContrasts ? r.n_DE + '/' + r.n_contrasts : '–'); td.append(p); }
+        else td.textContent = c.text ? val(r, c) : c.f(val(r, c));
+        tr.append(td);
+      });
+      tr.addEventListener('click', function () { openGene(r); });
+      tr.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openGene(r); } });
+      body.append(tr);
+    });
+    $('pgInfo').textContent = rows.length ? 'Genes ' + (S.page * PAGE + 1).toLocaleString('en') + '–' + Math.min(rows.length, (S.page + 1) * PAGE).toLocaleString('en') + ' of ' + rows.length.toLocaleString('en') : 'No genes match the search';
+    $('pgPrev').disabled = S.page === 0; $('pgNext').disabled = S.page >= pages - 1;
+  }
+
+  function renderTiles() {
+    var R = S.result, I = S.input, M = I._meta, box = $('tiles'); box.textContent = '';
+    function tile(k, v, s, c) { var t = el('div', 'tile'); t.style.setProperty('--tc', c); t.append(el('div', 'k', k), el('div', 'v num', v), el('div', 's', s)); box.append(t); }
+    tile('Genes retained', R.nRetained.toLocaleString('en'), 'of ' + R.nInput.toLocaleString('en') + ' in the table' + (R.nExcluded ? ', ' + R.nExcluded + ' left out by the list in Settings' : ''), 'var(--st1)');
+    tile('Samples', String(R.nSamples), R.groupLabels.map(function (g, i) { return g + ' ' + R.groupSizes[i]; }).join(' · '), 'var(--st2)');
+    tile('DE comparisons', String(I.nContrasts), I.nContrasts ? 'adjusted p < ' + I.params.padj : 'no tables, this part of the score is skipped', 'var(--st3)');
+    var best = R.rows[0];
+    tile('Top candidate', best.gene_name || best.gene_id, 'CV ' + fmt.f3(best.CV) + ' · GMFC ' + fmt.f3(best.GMFC) + ' · score ' + fmt.score(best.final_score), 'var(--series)');
+    var notes = $('notes'); notes.textContent = '';
+    function note(t) { notes.append(el('li', null, t)); }
+    note('Abundance: ' + M.unit + '. Filter: ≥ ' + I.params.minExpr + ' in every sample' + (I.counts ? ' and ≥ ' + I.params.minCount + ' raw counts in every sample.' : '; no raw counts loaded, so the count filter was not applied.'));
+    if (R.groupsUsed.length < 2) note('Fewer than two groups with at least two samples: the GMFC term is 1 for every gene. Assign groups in step 2.');
+    else if (R.groupsUsed.length < R.groupLabels.length) note('Groups with a single sample are ignored for GMFC.');
+    if (M.skippedDE) note(M.skippedDE + ' differential-expression table(s) were skipped because the gene IDs or the p-value column could not be identified.');
+    $('formulaLine').textContent = 'final score = √(CV rank × pairwise rank) × [1 + ' + I.params.alpha + '·nDE/' + (I.nContrasts || 'N') + '] × GMFC^' + I.params.beta;
+  }
+
+  /* ---------- charts ---------- */
+  function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+  function baseLayout() {
+    var ink = css('--ink'), ink2 = css('--ink-2'), line = css('--line');
+    return { paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', font: { family: 'IBM Plex Sans, system-ui, sans-serif', size: 12, color: ink2 },
+      margin: { l: 58, r: 16, t: 10, b: 48 }, hoverlabel: { bgcolor: css('--surface'), bordercolor: line, font: { color: ink, family: 'IBM Plex Sans, system-ui, sans-serif' } },
+      _ink: ink, _ink2: ink2, _line: line };
+  }
+  function axis(L, title, extra) {
+    return Object.assign({ title: { text: title, font: { size: 12, color: L._ink2 } }, gridcolor: L._line, linecolor: L._line, zeroline: false, tickfont: { color: L._ink2 }, automargin: true }, extra || {});
+  }
+  var plotCfg = { displayModeBar: false, responsive: true };
+
+  function renderScatter() {
+    if (typeof Plotly === 'undefined') { $('scatter').textContent = 'The chart library did not load, so charts are unavailable. The table and downloads still work.'; return; }
+    var R = S.result.rows, n = Math.min(R.length, TOP_N);
+    var top = R.slice(0, n), rest = R.slice(n), L = baseLayout();
+    var lab = function (r) { return r.gene_name || r.gene_id; };
+    var hov = '<b>%{customdata[0]}</b><br>final rank %{customdata[1]}<br>CV rank %{x}<br>pairwise rank %{y}<extra></extra>';
+    var cd = function (r) { return [lab(r), r.rank, r.gene_id]; };
+    var traces = [
+      { type: 'scatter', mode: 'markers', name: 'other retained genes', x: rest.map(function (r) { return r.CV_rank; }), y: rest.map(function (r) { return r.pairwise_rank; }),
+        customdata: rest.map(cd), hovertemplate: hov, marker: { size: 5, color: css('--mark-muted'), opacity: 0.75 } },
+      { type: 'scatter', mode: 'markers+text', name: 'top ' + n + ' by final score', x: top.map(function (r) { return r.CV_rank; }), y: top.map(function (r) { return r.pairwise_rank; }),
+        customdata: top.map(cd), hovertemplate: hov, text: top.map(function (r, i) { return i < 5 ? lab(r) : ''; }), textposition: 'top right',
+        textfont: { size: 11, color: L._ink }, cliponaxis: false, marker: { size: 9, color: css('--series'), line: { width: 2, color: css('--surface') } } }];
+    var layout = Object.assign(L, { showlegend: true, legend: { orientation: 'h', y: 1.08, x: 0, font: { color: L._ink2 } }, margin: { l: 58, r: 24, t: 34, b: 48 },
+      xaxis: axis(L, 'CV rank (1 = least variable)', { type: 'log' }), yaxis: axis(L, 'Pairwise-stability rank (1 = most stable)', { type: 'log' }) });
+    Plotly.react('scatter', traces, layout, plotCfg);
+    var node = $('scatter');
+    if (!node._bound) { node._bound = true; node.on('plotly_click', function (ev) { var id = ev.points[0].customdata[2], r = S.result.rows.filter(function (x) { return x.gene_id === id; })[0]; if (r) openGene(r); }); }
+  }
+
+  function openGene(r) {
+    var I = S.input, ctx = S.ctx, R = S.result, dlg = $('geneDlg');
+    $('dlgTitle').textContent = (r.gene_name && r.gene_name !== r.gene_id ? r.gene_name + ' (' + r.gene_id + ')' : r.gene_id) + ' · rank ' + r.rank + ' of ' + R.nRetained.toLocaleString('en');
+    var facts = $('dlgFacts'); facts.textContent = '';
+    [['Mean abundance', fmt.f2(r.mean_expr)], ['CV', fmt.f3(r.CV) + '  (rank ' + r.CV_rank + ')'], ['Pairwise stability', fmt.f3(r.pairwise_stability) + '  (rank ' + r.pairwise_rank + ')'],
+      ['GMFC', fmt.f3(r.GMFC)], ['DE comparisons', I.nContrasts ? r.n_DE + ' of ' + r.n_contrasts : 'no tables'], ['Final score', fmt.score(r.final_score)]].forEach(function (f) {
+      var d = el('div', 'fact'); d.append(el('div', 'k', f[0]), el('div', 'v num', f[1])); facts.append(d);
+    });
+    $('dlgTerms').textContent = 'Score = ' + fmt.f2(r.rank_score) + ' (rank term) × ' + fmt.f3(r.DE_penalty) + ' (DE penalty) × ' + fmt.f3(r.GMFC_penalty) + ' (GMFC penalty). Points are samples; the y axis starts at zero.';
+    if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute('open', '');
+    if (typeof Plotly === 'undefined') { $('genePlot').textContent = 'The chart library did not load.'; return; }
+    var L = baseLayout(), surface = css('--surface');
+    var traces = R.groupLabels.map(function (g, gi) {
+      var names = [], y = [], col = css(gi < 8 ? '--g' + (gi + 1) : '--mark-muted');
+      I.groups.forEach(function (gg, k) { if (gg === g) { names.push(I._meta.sampleNames[k]); y.push(ctx.X[r._row * ctx.s + k]); } });
+      return { type: 'box', name: g, x: y.map(function () { return g; }), y: y, text: names, boxpoints: 'all', jitter: 0.5, pointpos: 0, hoveron: 'points',
+        hovertemplate: '<b>%{text}</b><br>' + '%{x}<br>%{y:.2f}<extra></extra>', marker: { size: 8, color: col, line: { width: 1.5, color: surface } },
+        line: { width: 1.5, color: col }, fillcolor: 'rgba(0,0,0,0)', whiskerwidth: 0.4 };
+    });
+    var layout = Object.assign(L, { showlegend: false, boxgap: 0.55, margin: { l: 58, r: 16, t: 10, b: 60 },
+      xaxis: axis(L, '', { type: 'category', categoryorder: 'array', categoryarray: R.groupLabels, tickfont: { color: L._ink, size: 12 } }),
+      yaxis: axis(L, 'Abundance (' + (I._meta.unit === 'as supplied' ? 'input units' : I._meta.unit.split(' ')[0]) + ')', { rangemode: 'tozero' }) });
+    Plotly.react('genePlot', traces, layout, plotCfg);
+  }
+
+  function renderResults() {
+    renderTiles(); renderTable(); renderScatter();
+  }
+
+  /* ---------- export ---------- */
+  function exportMatrix() {
+    var cols = RGR.EXPORT_COLUMNS.slice(), groups = S.result.groupLabels;
+    var head = cols.concat(groups.map(function (g) { return 'mean_' + g; }));
+    var rows = S.result.rows.map(function (r) {
+      return cols.map(function (c) { var v = r[c]; return typeof v === 'number' && !Number.isFinite(v) ? '' : v; }).concat(groups.map(function (g) { return r._means[g]; }));
+    });
+    return { head: head, rows: rows };
+  }
+  function paramRows() {
+    var I = S.input, R = S.result, M = I._meta;
+    return [['Parameter', 'Value'], ['tool', 'RefGene Ranker ' + RGR.VERSION + ' (browser)'], ['expression table', M.exprName + ' (' + M.unit + ')'],
+      ['count table', I.counts ? (M.countsName || M.exprName) : 'not provided (count filter skipped)'],
+      ['groups used for GMFC', R.groupsUsed.join(', ') || 'none (GMFC = 1)'], ['samples', R.nSamples], ['genes in table', R.nInput],
+      ['genes excluded by list/pattern', R.nExcluded], ['genes retained', R.nRetained], ['min abundance in every sample', I.params.minExpr],
+      ['min raw count in every sample', I.counts ? I.params.minCount : 'not applied'], ['alpha (DE penalty weight)', I.params.alpha], ['beta (GMFC exponent)', I.params.beta],
+      ['adjusted p cutoff', I.params.padj], ['DE contrasts (N)', I.nContrasts], ['log2 pseudocount', I.params.pseudo], ['exclude list entries', M.exclude]]
+      .concat([[]], [['Contrast', 'Significant genes']], M.contrasts.map(function (c) { return [c.name, c.significant]; }));
+  }
+  function csvCell(v) { if (v == null) return ''; var s = typeof v === 'number' ? String(Number(v.toPrecision(6))) : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
+  function toDelimited(sep) { var m = exportMatrix(); return [m.head].concat(m.rows).map(function (r) { return r.map(sep === ',' ? csvCell : function (v) { return v == null ? '' : String(v); }).join(sep); }).join('\n') + '\n'; }
+
+  var downloadsNs; // undefined = plain browser, null = artifact view without the capability
+  if (window.claude && typeof window.claude.use === 'function') {
+    downloadsNs = null;
+    var noSave = function () { document.querySelectorAll('.needs-download').forEach(function (b) { b.hidden = true; }); $('btnCopy').hidden = false; };
+    window.claude.use('downloads').then(function (ns) { downloadsNs = ns; if (!ns) noSave(); }, noSave);
+  }
+  function say(t) { $('saveMsg').textContent = t; if (t) setTimeout(function () { if ($('saveMsg').textContent === t) $('saveMsg').textContent = ''; }, 4000); }
+  function saveFile(filename, data, mime) {
+    if (downloadsNs) {
+      return downloadsNs.save({ filename: filename, data: data }).then(function () { say('Saved ' + filename + '.'); },
+        function (e) { say(e && e.code === 'declined' ? '' : 'The file could not be saved here.'); });
+    }
+    var blob = data instanceof Blob ? data : new Blob([data], { type: mime });
+    var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename; document.body.append(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+    return Promise.resolve();
+  }
+  $('btnCsv').addEventListener('click', function () { if (S.result) saveFile('reference_gene_ranking.csv', toDelimited(','), 'text/csv'); });
+  $('btnXlsx').addEventListener('click', function () {
+    if (!S.result) return;
+    if (typeof XLSX === 'undefined') { say('The spreadsheet library did not load. Download CSV instead.'); return; }
+    var m = exportMatrix(), wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([m.head].concat(m.rows)), 'Ranking');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(paramRows()), 'Parameters');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['sample', 'group']].concat(S.input._meta.sampleNames.map(function (n, k) { return [n, S.input.groups[k]]; }))), 'Samples');
+    var buf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    saveFile('reference_gene_ranking.xlsx', new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  });
+  $('btnCopy').addEventListener('click', function () {
+    if (!S.result) return;
+    var t = toDelimited('\t');
+    (navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(t) : Promise.reject()).then(
+      function () { say('Table copied. Paste it into a spreadsheet.'); }, function () { say('Copying was blocked by the browser.'); });
+  });
+
+  /* ---------- wiring ---------- */
+  function handle(errId, fn) {
+    return function (files) {
+      showErr(errId, '');
+      var list = Array.prototype.slice.call(files || []);
+      if (!list.length) return;
+      list.reduce(function (p, f) { return p.then(function () { return readFile(f).then(function (t) { fn(t, f.name); }); }); }, Promise.resolve())
+        .catch(function (e) { showErr(errId, e.message || String(e)); });
+    };
+  }
+  function bindFile(inputId, dropId, cb) {
+    var inp = $(inputId);
+    inp.addEventListener('change', function () { cb(inp.files); inp.value = ''; });
+    if (!dropId) return;
+    var d = $(dropId);
+    ['dragenter', 'dragover'].forEach(function (ev) { d.addEventListener(ev, function (e) { e.preventDefault(); d.classList.add('over'); }); });
+    ['dragleave', 'drop'].forEach(function (ev) { d.addEventListener(ev, function (e) { e.preventDefault(); d.classList.remove('over'); }); });
+    d.addEventListener('drop', function (e) { cb(e.dataTransfer.files); });
+  }
+  bindFile('fileExpr', 'dropExpr', handle('errExpr', function (t, name) { if (S.isExample) { S.des = []; $('pExclude').value = ''; } S.isExample = false; setExpr(t, name); }));
+  bindFile('fileCounts', 'dropCounts', handle('errExpr', setCounts));
+  bindFile('fileSheet', null, handle('errRun', setSheet));
+  bindFile('fileDE', 'dropDE', handle('errRun', function (t, name) { if (!S.expr) throw new Error('Load the expression table first.'); addDE(t, name); renderDE(); markStale(); }));
+
+  function syncVtype() {
+    var c = $('vtCounts').checked;
+    $('dropCounts').hidden = c;
+    $('unitNote').textContent = c ? (S.expr && lengthsOk(S.expr) ? 'Counts are converted to TPM, using the length column.' : 'Counts are converted to CPM (counts per million).')
+      : 'Values are used as they are. You can also add the raw counts, to leave out genes with very few reads.';
+  }
+  ['vtCounts', 'vtNorm'].forEach(function (id) { $(id).addEventListener('change', function () { syncVtype(); markStale(); }); });
+  ['pMinExpr', 'pMinCount', 'pAlpha', 'pBeta', 'pExclude'].forEach(function (id) { $(id).addEventListener('change', markStale); });
+  $('pPadj').addEventListener('change', function () { renderDE(); markStale(); });
+  $('selGroupCol').addEventListener('change', applySheet);
+  $('btnRun').addEventListener('click', run);
+  $('btnRerun').addEventListener('click', run);
+  $('search').addEventListener('input', function () { S.query = $('search').value.trim(); S.page = 0; if (S.result) renderTable(); });
+  $('pgPrev').addEventListener('click', function () { S.page--; renderTable(); });
+  $('pgNext').addEventListener('click', function () { S.page++; renderTable(); });
+  $('dlgClose').addEventListener('click', function () { $('geneDlg').close(); });
+  $('geneDlg').addEventListener('click', function (e) { if (e.target === $('geneDlg')) $('geneDlg').close(); });
+  if (window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () { if (S.result) renderScatter(); });
+  new MutationObserver(function () { if (S.result) renderScatter(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+  /* ---------- simulated example ---------- */
+  function loadExample() {
+    var ex = EX;
+    S.isExample = true; S.des = [];
+    $('vtCounts').checked = true; syncVtype();
+    setExpr(RGR.parseDelimited(ex.counts), 'example_counts.tsv (simulated)');
+    setSheet(RGR.parseDelimited(ex.samples), 'example_samples.tsv');
+    ex.de.forEach(function (d) { addDE(RGR.parseDelimited(d.text), d.name); });
+    renderDE();
+    $('pExclude').value = ex.exclude.join('\n');
+    return run();
+  }
+  function preview(id, text, nRows, nCols) {
+    var t = RGR.parseDelimited(text), tb = el('table'), hr = el('tr'), more = t.header.length > nCols;
+    tb.append(el('caption', null, 'Example (simulated), first ' + nRows + ' of ' + t.rows.length.toLocaleString('en') + ' rows' + (more ? ', first ' + nCols + ' of ' + t.header.length + ' columns' : '')));
+    t.header.slice(0, nCols).forEach(function (h) { hr.append(el('th', null, h)); }); if (more) hr.append(el('th', null, '…'));
+    var th = el('thead'); th.append(hr); tb.append(th);
+    var body = el('tbody');
+    t.rows.slice(0, nRows).forEach(function (r) { var tr = el('tr'); r.slice(0, nCols).forEach(function (c) { tr.append(el('td', null, c)); }); if (more) tr.append(el('td', null, '…')); body.append(tr); });
+    tb.append(body); $(id).append(tb);
+  }
+  EX = JSON.parse($('example-data').textContent);
+  preview('pvExpr', EX.counts, 4, 6); preview('pvSheet', EX.samples, 5, 3); preview('pvDE', EX.de[0].text, 4, 3);
+  $('exDlExpr').addEventListener('click', function () { saveFile('example_counts.txt', EX.counts, 'text/plain'); });
+  $('exDlSheet').addEventListener('click', function () { saveFile('example_samples.txt', EX.samples, 'text/plain'); });
+  $('exDlDE').addEventListener('click', function () { saveFile('example_DE_' + EX.de[0].name.replace(/\.tsv$/, '') + '.txt', EX.de[0].text, 'text/plain'); });
+  syncVtype();
+  loadExample().catch(function (e) { showErr('errRun', e.message || String(e)); });
+})();
+</script>
+</body>
+</html>

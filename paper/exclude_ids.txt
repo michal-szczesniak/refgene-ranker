@@ -1,0 +1,11 @@
+# insertion-sequence-associated loci affected by read multi-mapping
+b3505
+b0656
+b2982
+b0552
+b2192
+b0259
+b4711
+b1331
+b2030
+b3218

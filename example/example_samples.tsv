@@ -1,0 +1,17 @@
+sample	group	condition
+control_1	control	control
+control_2	control	control
+control_3	control	control
+control_4	control	control
+treatA_1	treated	treatA
+treatA_2	treated	treatA
+treatA_3	treated	treatA
+treatA_4	treated	treatA
+treatB_1	treated	treatB
+treatB_2	treated	treatB
+treatB_3	treated	treatB
+treatB_4	treated	treatB
+treatC_1	treated	treatC
+treatC_2	treated	treatC
+treatC_3	treated	treatC
+treatC_4	treated	treatC

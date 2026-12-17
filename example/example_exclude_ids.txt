@@ -1,0 +1,7 @@
+# simulated multi-copy insertion-sequence genes
+SYN0595
+SYN0596
+SYN0597
+SYN0598
+SYN0599
+SYN0600
